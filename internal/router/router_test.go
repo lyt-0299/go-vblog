@@ -1,0 +1,133 @@
+package router
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"vblog-stage1-book-api/internal/book"
+	"vblog-stage1-book-api/internal/config"
+)
+
+func TestBookRoutes(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	bookService := book.NewService(newRouterFakeRepository(), log)
+	r := New(Dependencies{
+		Config: config.Config{
+			App: config.AppConfig{Name: "test", Env: "test"},
+		},
+		Logger:      log,
+		BookService: bookService,
+	})
+
+	body := strings.NewReader(`{
+		"title": "Go API",
+		"author": "nanchu",
+		"isbn": "router-isbn-001",
+		"price_cent": 100,
+		"stock": 5
+	}`)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/books", body)
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("expected status 201, got %d: %s", w.Code, w.Body.String())
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/books?keyword=api", nil)
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d: %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "Go API") {
+		t.Fatalf("expected created book in list response, got %s", w.Body.String())
+	}
+}
+
+type routerFakeRepository struct {
+	nextID uint
+	items  map[uint]book.Book
+}
+
+func newRouterFakeRepository() *routerFakeRepository {
+	return &routerFakeRepository{
+		nextID: 1,
+		items:  make(map[uint]book.Book),
+	}
+}
+
+func (r *routerFakeRepository) Create(ctx context.Context, item book.Book) (book.Book, error) {
+	for _, existing := range r.items {
+		if existing.ISBN == item.ISBN {
+			return book.Book{}, book.ErrBookConflict
+		}
+	}
+
+	now := time.Now()
+	item.ID = r.nextID
+	item.CreatedAt = now
+	item.UpdatedAt = now
+	r.items[item.ID] = item
+	r.nextID++
+	return item, nil
+}
+
+func (r *routerFakeRepository) GetByID(ctx context.Context, id uint) (book.Book, error) {
+	item, ok := r.items[id]
+	if !ok {
+		return book.Book{}, book.ErrBookNotFound
+	}
+	return item, nil
+}
+
+func (r *routerFakeRepository) List(ctx context.Context, query book.ListBooksQuery) ([]book.Book, int64, error) {
+	keyword := strings.ToLower(query.Keyword)
+	items := make([]book.Book, 0, len(r.items))
+	for _, item := range r.items {
+		if keyword == "" ||
+			strings.Contains(strings.ToLower(item.Title), keyword) ||
+			strings.Contains(strings.ToLower(item.Author), keyword) ||
+			strings.Contains(strings.ToLower(item.ISBN), keyword) {
+			items = append(items, item)
+		}
+	}
+
+	total := int64(len(items))
+	start := (query.Page - 1) * query.PageSize
+	if start >= len(items) {
+		return []book.Book{}, total, nil
+	}
+	end := start + query.PageSize
+	if end > len(items) {
+		end = len(items)
+	}
+	return items[start:end], total, nil
+}
+
+func (r *routerFakeRepository) Update(ctx context.Context, item book.Book) (book.Book, error) {
+	if _, ok := r.items[item.ID]; !ok {
+		return book.Book{}, book.ErrBookNotFound
+	}
+	item.UpdatedAt = time.Now()
+	r.items[item.ID] = item
+	return item, nil
+}
+
+func (r *routerFakeRepository) Delete(ctx context.Context, id uint) error {
+	if _, ok := r.items[id]; !ok {
+		return book.ErrBookNotFound
+	}
+	delete(r.items, id)
+	return nil
+}

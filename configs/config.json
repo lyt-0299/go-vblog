@@ -1,0 +1,25 @@
+{
+  "app": {
+    "name": "vblog-stage1-book-api",
+    "env": "dev"
+  },
+  "http": {
+    "addr": ":8081",
+    "read_timeout": "5s",
+    "write_timeout": "10s",
+    "idle_timeout": "60s"
+  },
+  "log": {
+    "level": "debug",
+    "format": "json"
+  },
+  "database": {
+    "driver": "mysql",
+    "dsn": "book_api:book_api_123456@tcp(127.0.0.1:3306)/vblog_stage1_book_api?charset=utf8mb4&parseTime=True&loc=Local",
+    "auto_migrate": true,
+    "max_open_conns": 25,
+    "max_idle_conns": 10,
+    "conn_max_lifetime": "30m",
+    "conn_max_idle_time": "10m"
+  }
+}

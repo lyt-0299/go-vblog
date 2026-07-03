@@ -1,0 +1,73 @@
+# Vblog Stage 1 Book API
+
+这是马哥 Vblog 项目第一阶段的配套示例项目：用 `Gin + GORM` 写一个简单但结构完整的 Book API Server。
+
+## 运行
+
+先准备 MySQL 数据库。可以直接执行项目里的初始化脚本：
+
+```bash
+mysql -uroot -p < scripts/mysql/init.sql
+```
+
+脚本内容等价于下面这些 SQL：
+
+```sql
+CREATE DATABASE IF NOT EXISTS vblog_stage1_book_api
+  DEFAULT CHARACTER SET utf8mb4
+  DEFAULT COLLATE utf8mb4_unicode_ci;
+
+CREATE USER IF NOT EXISTS 'book_api'@'127.0.0.1' IDENTIFIED BY 'book_api_123456';
+CREATE USER IF NOT EXISTS 'book_api'@'localhost' IDENTIFIED BY 'book_api_123456';
+GRANT ALL PRIVILEGES ON vblog_stage1_book_api.* TO 'book_api'@'127.0.0.1';
+GRANT ALL PRIVILEGES ON vblog_stage1_book_api.* TO 'book_api'@'localhost';
+FLUSH PRIVILEGES;
+```
+
+确认 `configs/config.json` 里的 DSN 与你的本地 MySQL 一致：
+
+```json
+"dsn": "book_api:book_api_123456@tcp(127.0.0.1:3306)/vblog_stage1_book_api?charset=utf8mb4&parseTime=True&loc=Local"
+```
+
+也可以用环境变量覆盖：
+
+```bash
+export BOOK_API_DB_DSN='book_api:book_api_123456@tcp(127.0.0.1:3306)/vblog_stage1_book_api?charset=utf8mb4&parseTime=True&loc=Local'
+```
+
+启动项目：
+
+```bash
+go mod tidy
+go run ./cmd/server -config configs/config.json
+```
+
+## 接口
+
+```bash
+curl http://127.0.0.1:8081/healthz
+curl http://127.0.0.1:8081/api/v1/books
+```
+
+创建书籍：
+
+```bash
+curl -X POST http://127.0.0.1:8081/api/v1/books \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "title": "Go Web Project",
+    "author": "nanchu",
+    "isbn": "978-7-0000-0001-1",
+    "price_cent": 9900,
+    "stock": 10
+  }'
+```
+
+更新库存：
+
+```bash
+curl -X PATCH http://127.0.0.1:8081/api/v1/books/1 \
+  -H 'Content-Type: application/json' \
+  -d '{"stock": 20}'
+```

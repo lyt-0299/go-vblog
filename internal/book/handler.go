@@ -10,11 +10,11 @@ import (
 )
 
 type Handler struct {
-	service *Service
+	bookService *Service
 }
 
-func RegisterRoutes(group *gin.RouterGroup, service *Service) {
-	h := &Handler{service: service}
+func RegisterRoutes(group *gin.RouterGroup, bookService *Service) {
+	h := &Handler{bookService: bookService}
 	books := group.Group("/books")
 	{
 		books.POST("", h.Create)
@@ -32,7 +32,7 @@ func (h *Handler) Create(c *gin.Context) {
 		return
 	}
 
-	item, err := h.service.Create(c.Request.Context(), req)
+	item, err := h.bookService.Create(c.Request.Context(), req)
 	if err != nil {
 		_ = c.Error(err)
 		return
@@ -50,7 +50,7 @@ func (h *Handler) List(c *gin.Context) {
 		PageSize: pageSize,
 	}
 
-	items, err := h.service.List(c.Request.Context(), query)
+	items, err := h.bookService.List(c.Request.Context(), query)
 	if err != nil {
 		_ = c.Error(err)
 		return
@@ -66,7 +66,7 @@ func (h *Handler) Get(c *gin.Context) {
 		return
 	}
 
-	item, err := h.service.Get(c.Request.Context(), id)
+	item, err := h.bookService.Get(c.Request.Context(), id)
 	if err != nil {
 		_ = c.Error(err)
 		return
@@ -88,7 +88,7 @@ func (h *Handler) Update(c *gin.Context) {
 		return
 	}
 
-	item, err := h.service.Update(c.Request.Context(), id, req)
+	item, err := h.bookService.Update(c.Request.Context(), id, req)
 	if err != nil {
 		_ = c.Error(err)
 		return
@@ -104,7 +104,7 @@ func (h *Handler) Delete(c *gin.Context) {
 		return
 	}
 
-	if err := h.service.Delete(c.Request.Context(), id); err != nil {
+	if err := h.bookService.Delete(c.Request.Context(), id); err != nil {
 		_ = c.Error(err)
 		return
 	}

@@ -15,7 +15,7 @@
   },
   "database": {
     "driver": "mysql",
-    "dsn": "book_api:book_api_123456@tcp(127.0.0.1:3306)/vblog_stage1_book_api?charset=utf8mb4&parseTime=True&loc=Local",
+    "dsn": "book_api:book_api_123456@tcp(10.168.1.101:30306)/vblog_stage1_book_api?charset=utf8mb4&parseTime=True&loc=Local",
     "auto_migrate": true,
     "max_open_conns": 25,
     "max_idle_conns": 10,

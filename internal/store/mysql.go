@@ -12,15 +12,15 @@ import (
 	"vblog-stage1-book-api/internal/config"
 )
 
-func OpenMySQL(ctx context.Context, cfg config.DatabaseConfig, log *slog.Logger) (*gorm.DB, error) {
-	if cfg.Driver != "mysql" {
-		return nil, fmt.Errorf("unsupported database driver: %s", cfg.Driver)
+func OpenMySQL(ctx context.Context, dbCfg config.DatabaseConfig, log *slog.Logger) (*gorm.DB, error) {
+	if dbCfg.Driver != "mysql" {
+		return nil, fmt.Errorf("unsupported database driver: %s", dbCfg.Driver)
 	}
-	if cfg.DSN == "" {
+	if dbCfg.DSN == "" {
 		return nil, fmt.Errorf("mysql dsn is empty")
 	}
 
-	db, err := gorm.Open(mysql.Open(cfg.DSN), &gorm.Config{})
+	db, err := gorm.Open(mysql.Open(dbCfg.DSN), &gorm.Config{})
 	if err != nil {
 		return nil, fmt.Errorf("open mysql: %w", err)
 	}
@@ -30,14 +30,14 @@ func OpenMySQL(ctx context.Context, cfg config.DatabaseConfig, log *slog.Logger)
 		return nil, fmt.Errorf("get mysql sql db: %w", err)
 	}
 
-	if cfg.MaxOpenConns > 0 {
-		sqlDB.SetMaxOpenConns(cfg.MaxOpenConns)
+	if dbCfg.MaxOpenConns > 0 {
+		sqlDB.SetMaxOpenConns(dbCfg.MaxOpenConns)
 	}
-	if cfg.MaxIdleConns > 0 {
-		sqlDB.SetMaxIdleConns(cfg.MaxIdleConns)
+	if dbCfg.MaxIdleConns > 0 {
+		sqlDB.SetMaxIdleConns(dbCfg.MaxIdleConns)
 	}
-	sqlDB.SetConnMaxLifetime(cfg.ConnMaxLifetimeDuration())
-	sqlDB.SetConnMaxIdleTime(cfg.ConnMaxIdleTimeDuration())
+	sqlDB.SetConnMaxLifetime(dbCfg.ConnMaxLifetimeDuration())
+	sqlDB.SetConnMaxIdleTime(dbCfg.ConnMaxIdleTimeDuration())
 
 	pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -46,11 +46,11 @@ func OpenMySQL(ctx context.Context, cfg config.DatabaseConfig, log *slog.Logger)
 	}
 
 	log.Info("mysql connected",
-		"driver", cfg.Driver,
-		"max_open_conns", cfg.MaxOpenConns,
-		"max_idle_conns", cfg.MaxIdleConns,
-		"conn_max_lifetime", cfg.ConnMaxLifetime,
-		"conn_max_idle_time", cfg.ConnMaxIdleTime,
+		"driver", dbCfg.Driver,
+		"max_open_conns", dbCfg.MaxOpenConns,
+		"max_idle_conns", dbCfg.MaxIdleConns,
+		"conn_max_lifetime", dbCfg.ConnMaxLifetime,
+		"conn_max_idle_time", dbCfg.ConnMaxIdleTime,
 	)
 	return db, nil
 }

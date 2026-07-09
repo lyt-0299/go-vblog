@@ -8,9 +8,9 @@ import (
 	"vblog-stage1-book-api/internal/config"
 )
 
-func New(cfg config.LogConfig) *slog.Logger {
+func New(logCfg config.LogConfig) *slog.Logger {
 	level := slog.LevelInfo
-	switch strings.ToLower(cfg.Level) {
+	switch strings.ToLower(logCfg.Level) {
 	case "debug":
 		level = slog.LevelDebug
 	case "warn":
@@ -20,7 +20,7 @@ func New(cfg config.LogConfig) *slog.Logger {
 	}
 
 	options := &slog.HandlerOptions{Level: level}
-	if strings.EqualFold(cfg.Format, "text") {
+	if strings.EqualFold(logCfg.Format, "text") {
 		return slog.New(slog.NewTextHandler(os.Stdout, options))
 	}
 	return slog.New(slog.NewJSONHandler(os.Stdout, options))

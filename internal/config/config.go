@@ -8,9 +8,13 @@ import (
 )
 
 type Config struct {
-	App      AppConfig      `json:"app"`
-	HTTP     HTTPConfig     `json:"http"`
-	Log      LogConfig      `json:"log"`
+	// App 是应用自身信息，比如服务名、运行环境。
+	App AppConfig `json:"app"`
+	// HTTP 是 HTTP 服务配置，比如监听端口和超时时间。
+	HTTP HTTPConfig `json:"http"`
+	// Log 是日志配置，比如日志级别和输出格式。
+	Log LogConfig `json:"log"`
+	// Database 是数据库配置，比如 MySQL DSN 和连接池参数。
 	Database DatabaseConfig `json:"database"`
 }
 
@@ -42,14 +46,23 @@ type DatabaseConfig struct {
 }
 
 func Load(path string) (Config, error) {
+	// 先拿一份默认配置。
+	// 如果 config.json 少写某些字段，就用默认值兜底。
 	cfg := defaultConfig()
+
+	// 读取配置文件内容。这里的 path 默认是 configs/config.json。
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return Config{}, fmt.Errorf("read config %s: %w", path, err)
 	}
+
+	// 把 JSON 内容解析到 cfg 结构体里。
+	// 传 &cfg 是因为 json.Unmarshal 需要修改 cfg 的字段。
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return Config{}, fmt.Errorf("decode config %s: %w", path, err)
 	}
+
+	// 最后用环境变量覆盖配置文件，方便临时改端口、数据库地址、日志级别。
 	applyEnv(&cfg)
 	return cfg, nil
 }
@@ -72,7 +85,7 @@ func defaultConfig() Config {
 		},
 		Database: DatabaseConfig{
 			Driver:          "mysql",
-			DSN:             "book_api:book_api_123456@tcp(127.0.0.1:3306)/vblog_stage1_book_api?charset=utf8mb4&parseTime=True&loc=Local",
+			DSN:             "book_api:book_api_123456@tcp(10.168.1.101:30306)/vblog_stage1_book_api?charset=utf8mb4&parseTime=True&loc=Local",
 			AutoMigrate:     true,
 			MaxOpenConns:    25,
 			MaxIdleConns:    10,
@@ -82,15 +95,18 @@ func defaultConfig() Config {
 	}
 }
 
-func applyEnv(cfg *Config) {
+func applyEnv(target *Config) {
+	// 临时覆盖 HTTP 监听地址，例如 BOOK_API_HTTP_ADDR=:8082。
 	if value := os.Getenv("BOOK_API_HTTP_ADDR"); value != "" {
-		cfg.HTTP.Addr = value
+		target.HTTP.Addr = value
 	}
+	// 临时覆盖 MySQL 连接字符串，适合不同机器或服务器环境。
 	if value := os.Getenv("BOOK_API_DB_DSN"); value != "" {
-		cfg.Database.DSN = value
+		target.Database.DSN = value
 	}
+	// 临时覆盖日志级别，例如 debug、info、warn、error。
 	if value := os.Getenv("BOOK_API_LOG_LEVEL"); value != "" {
-		cfg.Log.Level = value
+		target.Log.Level = value
 	}
 }
 

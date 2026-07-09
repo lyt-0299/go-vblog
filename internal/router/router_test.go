@@ -14,6 +14,7 @@ import (
 
 	"vblog-stage1-book-api/internal/book"
 	"vblog-stage1-book-api/internal/config"
+	"vblog-stage1-book-api/internal/user"
 )
 
 func TestBookRoutes(t *testing.T) {
@@ -52,6 +53,49 @@ func TestBookRoutes(t *testing.T) {
 	}
 	if !strings.Contains(w.Body.String(), "Go API") {
 		t.Fatalf("expected created book in list response, got %s", w.Body.String())
+	}
+}
+
+func TestUserRoutes(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	bookService := book.NewService(newRouterFakeRepository(), log)
+	userService := user.NewService(newRouterUserFakeRepository(), log)
+	r := New(Dependencies{
+		Config: config.Config{
+			App: config.AppConfig{Name: "test", Env: "test"},
+		},
+		Logger:      log,
+		BookService: bookService,
+		UserService: userService,
+	})
+
+	body := strings.NewReader(`{
+		"username": "admin",
+		"password": "admin123",
+		"display_name": "管理员",
+		"email": "admin@example.com"
+	}`)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/users", body)
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("expected status 201, got %d: %s", w.Code, w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), "password_hash") {
+		t.Fatalf("user response must not expose password_hash: %s", w.Body.String())
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/users?keyword=admin", nil)
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d: %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "admin") {
+		t.Fatalf("expected created user in list response, got %s", w.Body.String())
 	}
 }
 
@@ -130,4 +174,104 @@ func (r *routerFakeRepository) Delete(ctx context.Context, id uint) error {
 	}
 	delete(r.items, id)
 	return nil
+}
+
+type routerUserFakeRepository struct {
+	nextID uint
+	items  map[uint]user.User
+}
+
+func newRouterUserFakeRepository() *routerUserFakeRepository {
+	return &routerUserFakeRepository{
+		nextID: 1,
+		items:  make(map[uint]user.User),
+	}
+}
+
+func (r *routerUserFakeRepository) Create(ctx context.Context, item user.User) (user.User, error) {
+	for _, existing := range r.items {
+		if existing.Username == item.Username {
+			return user.User{}, user.ErrUserConflict
+		}
+	}
+
+	now := time.Now()
+	item.ID = r.nextID
+	item.CreatedAt = now
+	item.UpdatedAt = now
+	r.items[item.ID] = item
+	r.nextID++
+	return item, nil
+}
+
+func (r *routerUserFakeRepository) GetByID(ctx context.Context, id uint) (user.User, error) {
+	item, ok := r.items[id]
+	if !ok {
+		return user.User{}, user.ErrUserNotFound
+	}
+	return item, nil
+}
+
+func (r *routerUserFakeRepository) GetByUsername(ctx context.Context, username string) (user.User, error) {
+	for _, item := range r.items {
+		if item.Username == username {
+			return item, nil
+		}
+	}
+	return user.User{}, user.ErrUserNotFound
+}
+
+func (r *routerUserFakeRepository) List(ctx context.Context, query user.ListUsersQuery) ([]user.User, int64, error) {
+	keyword := strings.ToLower(query.Keyword)
+	items := make([]user.User, 0, len(r.items))
+	for _, item := range r.items {
+		matchedKeyword := keyword == "" ||
+			strings.Contains(strings.ToLower(item.Username), keyword) ||
+			strings.Contains(strings.ToLower(item.DisplayName), keyword) ||
+			strings.Contains(strings.ToLower(item.Email), keyword)
+		matchedStatus := query.Status == "" || item.Status == query.Status
+		if matchedKeyword && matchedStatus {
+			items = append(items, item)
+		}
+	}
+
+	total := int64(len(items))
+	start := (query.Page - 1) * query.PageSize
+	if start >= len(items) {
+		return []user.User{}, total, nil
+	}
+	end := start + query.PageSize
+	if end > len(items) {
+		end = len(items)
+	}
+	return items[start:end], total, nil
+}
+
+func (r *routerUserFakeRepository) Update(ctx context.Context, item user.User) (user.User, error) {
+	if _, ok := r.items[item.ID]; !ok {
+		return user.User{}, user.ErrUserNotFound
+	}
+	item.UpdatedAt = time.Now()
+	r.items[item.ID] = item
+	return item, nil
+}
+
+func (r *routerUserFakeRepository) ChangeStatus(ctx context.Context, id uint, status string) (user.User, error) {
+	item, ok := r.items[id]
+	if !ok {
+		return user.User{}, user.ErrUserNotFound
+	}
+	item.Status = status
+	item.UpdatedAt = time.Now()
+	r.items[id] = item
+	return item, nil
+}
+
+func (r *routerUserFakeRepository) ExistsUsername(ctx context.Context, username string) (bool, error) {
+	for _, item := range r.items {
+		if item.Username == username {
+			return true, nil
+		}
+	}
+	return false, nil
 }

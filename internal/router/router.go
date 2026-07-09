@@ -10,6 +10,7 @@ import (
 	"vblog-stage1-book-api/internal/config"
 	"vblog-stage1-book-api/internal/middleware"
 	"vblog-stage1-book-api/internal/pkg/response"
+	"vblog-stage1-book-api/internal/user"
 )
 
 type Dependencies struct {
@@ -17,6 +18,7 @@ type Dependencies struct {
 	Logger      *slog.Logger
 	DB          *gorm.DB
 	BookService *book.Service
+	UserService *user.Service
 }
 
 func New(deps Dependencies) *gin.Engine {
@@ -24,12 +26,22 @@ func New(deps Dependencies) *gin.Engine {
 		gin.SetMode(gin.ReleaseMode)
 	}
 
+	// 创建 Gin Engine。它是整个 HTTP 服务的路由入口。
 	r := gin.New()
+
+	// Recovery 防止某个 Handler panic 后整个服务直接崩溃。
 	r.Use(gin.Recovery())
+
+	// RequestID 给每个请求生成追踪 ID，方便排查日志。
 	r.Use(middleware.RequestID())
+
+	// AccessLog 记录 method/path/status/latency 等访问日志。
 	r.Use(middleware.AccessLog(deps.Logger))
+
+	// ErrorHandler 统一处理 Handler 里 c.Error(...) 记录的错误。
 	r.Use(middleware.ErrorHandler(deps.Logger))
 
+	// 健康检查接口：只确认服务进程可用，不访问数据库。
 	r.GET("/healthz", func(c *gin.Context) {
 		response.Success(c, gin.H{
 			"status": "ok",
@@ -38,8 +50,14 @@ func New(deps Dependencies) *gin.Engine {
 		})
 	})
 
+	// 所有业务 API 统一挂在 /api/v1 下面，便于以后做版本升级。
 	v1 := r.Group("/api/v1")
+
+	// 注册 Book 模块路由，最终路径是 /api/v1/books。
 	book.RegisterRoutes(v1, deps.BookService)
+
+	// 注册 User 模块路由，最终路径是 /api/v1/users。
+	user.RegisterRoutes(v1, deps.UserService)
 
 	return r
 }

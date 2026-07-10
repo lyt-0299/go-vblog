@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 	"vblog-stage1-book-api/internal/auth"
+	"vblog-stage1-book-api/internal/blog"
 	"vblog-stage1-book-api/internal/book"
 	"vblog-stage1-book-api/internal/config"
 	"vblog-stage1-book-api/internal/pkg/logger"
@@ -43,7 +44,7 @@ func main() {
 
 	// 学习阶段开启 AutoMigrate，让 GORM 根据 Model 结构体自动创建/更新数据表。
 	if cfg.Database.AutoMigrate {
-		if err := db.AutoMigrate(&book.Book{}, &user.User{}, &auth.Token{}); err != nil {
+		if err := db.AutoMigrate(&book.Book{}, &user.User{}, &auth.Token{}, &blog.Blog{}); err != nil {
 			log.Error("auto migrate failed", "error", err)
 			os.Exit(1)
 		}
@@ -61,6 +62,10 @@ func main() {
 	tokenRepo := auth.NewGormRepository(db)
 	authService := auth.NewService(userRepo, tokenRepo, log)
 
+	// 组装 Blog 模块依赖：Blog 是第五阶段标准 CRUD 业务模块。
+	blogRepo := blog.NewGormRepository(db)
+	blogService := blog.NewService(blogRepo, log)
+
 	// 创建 Gin 路由，把配置、日志、业务服务等依赖交给 router 包。
 	engine := router.New(router.Dependencies{
 		Config:      cfg,
@@ -68,6 +73,7 @@ func main() {
 		BookService: bookService,
 		UserService: userService,
 		AuthService: authService,
+		BlogService: blogService,
 		DB:          db,
 	})
 

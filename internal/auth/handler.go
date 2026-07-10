@@ -12,10 +12,12 @@ type Handler struct {
 	authRequired gin.HandlerFunc
 }
 
+// NewHandler 注入 Auth Service 和受保护路由使用的认证中间件。
 func NewHandler(authService *Service, authRequired gin.HandlerFunc) *Handler {
 	return &Handler{authService: authService, authRequired: authRequired}
 }
 
+// RegisterRoutes 分别挂载公开认证接口和需要登录的接口。
 func (h *Handler) RegisterRoutes(router gin.IRouter) {
 	authGroup := router.Group("/auth")
 	{

@@ -41,6 +41,27 @@ func TestGetAsRejectsWrongType(t *testing.T) {
 	}
 }
 
+func TestRegisterRejectsTypedNil(t *testing.T) {
+	container := New()
+	var object *lifecycleObject
+	if err := container.Register(NamespaceDefault, "nil-object", object); err == nil {
+		t.Fatal("expected typed nil registration error")
+	}
+}
+
+func TestContainerCannotRestartAfterDestroy(t *testing.T) {
+	container := New()
+	if err := container.Destroy(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := container.Register(NamespaceDefault, "late", 1); err == nil {
+		t.Fatal("expected register-after-destroy error")
+	}
+	if err := container.Init(context.Background()); err == nil {
+		t.Fatal("expected init-after-destroy error")
+	}
+}
+
 type lifecycleObject struct {
 	name   string
 	events *[]string

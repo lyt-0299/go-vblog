@@ -209,6 +209,10 @@ func (r *fakeUserRepository) GetByID(ctx context.Context, id uint) (user.User, e
 	return item, nil
 }
 
+func (r *fakeUserRepository) FindByID(ctx context.Context, id uint) (user.User, error) {
+	return r.GetByID(ctx, id)
+}
+
 func (r *fakeUserRepository) GetByUsername(ctx context.Context, username string) (user.User, error) {
 	for _, item := range r.items {
 		if item.Username == username {
@@ -216,6 +220,10 @@ func (r *fakeUserRepository) GetByUsername(ctx context.Context, username string)
 		}
 	}
 	return user.User{}, user.ErrUserNotFound
+}
+
+func (r *fakeUserRepository) FindByUsername(ctx context.Context, username string) (user.User, error) {
+	return r.GetByUsername(ctx, username)
 }
 
 func (r *fakeUserRepository) List(ctx context.Context, query user.ListUsersQuery) ([]user.User, int64, error) {

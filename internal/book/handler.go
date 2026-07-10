@@ -15,10 +15,12 @@ type Handler struct {
 	bookService *Service
 }
 
+// NewHandler 注入 Book Service，创建 HTTP Handler。
 func NewHandler(bookService *Service) *Handler {
 	return &Handler{bookService: bookService}
 }
 
+// RegisterRoutes 把 Book API 挂载到传入的版本路由组。
 func (h *Handler) RegisterRoutes(router gin.IRouter) {
 	// 创建 Handler，并把业务 Service 注入进来。
 	// 在 /api/v1 下面继续分组，得到 /api/v1/books。

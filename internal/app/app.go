@@ -37,6 +37,7 @@ type App struct {
 	closeErr  error
 }
 
+// New 创建应用需要的基础设施和业务对象，并完成 IoC 初始化。
 func New(ctx context.Context, cfg config.Config) (*App, error) {
 	log := logger.New(cfg.Log)
 	db, err := store.OpenMySQL(ctx, cfg.Database, log)
@@ -64,6 +65,7 @@ func New(ctx context.Context, cfg config.Config) (*App, error) {
 }
 
 func (a *App) registerDependencies() error {
+	// databaseResource 把数据库连接池接入 IoC 的 Destroy 生命周期。
 	if err := a.container.Register(ioc.NamespaceDefault, "database", &databaseResource{db: a.db}); err != nil {
 		return err
 	}
@@ -85,7 +87,8 @@ func (a *App) registerDependencies() error {
 	}
 
 	tokenRepo := auth.NewGormRepository(a.db)
-	authService := auth.NewServiceWithUserService(userServiceFromContainer, tokenRepo, a.log)
+	// Auth 通过 IoC 取得 User Service，只依赖 UserProvider 需要的两种查询能力。
+	authService := auth.NewService(userServiceFromContainer, tokenRepo, a.log)
 	if err := a.container.Register(ioc.NamespaceDefault, "auth.service", authService); err != nil {
 		return err
 	}
@@ -115,36 +118,36 @@ func (a *App) registerDependencies() error {
 		}
 	}
 
-	bookHandler, err = ioc.GetAs[*book.Handler](a.container, ioc.NamespaceController, "book")
-	if err != nil {
-		return err
-	}
-	userHandler, err = ioc.GetAs[*user.Handler](a.container, ioc.NamespaceController, "user")
-	if err != nil {
-		return err
-	}
-	authHandler, err = ioc.GetAs[*auth.Handler](a.container, ioc.NamespaceController, "auth")
-	if err != nil {
-		return err
-	}
-	blogHandler, err = ioc.GetAs[*blog.Handler](a.container, ioc.NamespaceController, "blog")
+	handlers, err := a.routeRegistrars("book", "user", "auth", "blog")
 	if err != nil {
 		return err
 	}
 
 	a.engine = router.New(router.Dependencies{
-		Config: a.cfg,
-		Logger: a.log,
-		Handlers: []router.RouteRegistrar{
-			bookHandler,
-			userHandler,
-			authHandler,
-			blogHandler,
-		},
+		Config:   a.cfg,
+		Logger:   a.log,
+		Handlers: handlers,
 	})
 	return a.container.Register(ioc.NamespaceAPI, "http.engine", a.engine)
 }
 
+func (a *App) routeRegistrars(names ...string) ([]router.RouteRegistrar, error) {
+	handlers := make([]router.RouteRegistrar, 0, len(names))
+	for _, name := range names {
+		value, ok := a.container.Get(ioc.NamespaceController, name)
+		if !ok {
+			return nil, fmt.Errorf("controller %s not found", name)
+		}
+		handler, ok := value.(router.RouteRegistrar)
+		if !ok {
+			return nil, fmt.Errorf("controller %s does not implement router.RouteRegistrar", name)
+		}
+		handlers = append(handlers, handler)
+	}
+	return handlers, nil
+}
+
+// Migrate 根据当前阶段的模型执行数据库自动迁移。
 func (a *App) Migrate(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -161,6 +164,7 @@ func (a *App) Migrate(ctx context.Context) error {
 	return nil
 }
 
+// Run 启动 HTTP 服务，并在 Context 取消时按顺序关闭 HTTP 和底层资源。
 func (a *App) Run(ctx context.Context) error {
 	server := &http.Server{
 		Addr:         a.cfg.HTTP.Addr,
@@ -197,6 +201,7 @@ func (a *App) Run(ctx context.Context) error {
 	}
 }
 
+// Close 通过 sync.Once 保证资源释放最多执行一次。
 func (a *App) Close(ctx context.Context) error {
 	a.closeOnce.Do(func() {
 		a.closeErr = a.container.Destroy(ctx)

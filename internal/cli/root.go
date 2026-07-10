@@ -19,6 +19,7 @@ type VersionInfo struct {
 	BuildTime string
 }
 
+// NewRootCommand 组装 vblog 的根命令、全局参数和 server 子命令树。
 func NewRootCommand(info VersionInfo) *cobra.Command {
 	var configPath string
 
@@ -28,6 +29,7 @@ func NewRootCommand(info VersionInfo) *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
+	// PersistentFlag 会被 server start/migrate 等后代命令继承。
 	root.PersistentFlags().StringVar(&configPath, "config", "configs/config.json", "path to config file")
 
 	versionCommand := newVersionCommand(info)
@@ -62,10 +64,12 @@ func newStartCommand(configPath *string) *cobra.Command {
 		Use:   "start",
 		Short: "start the HTTP server",
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			// Cobra 执行命令前已经解析参数，configPath 此时是最终配置路径。
 			cfg, err := config.Load(*configPath)
 			if err != nil {
 				return err
 			}
+			// SIGINT 对应 Ctrl+C，SIGTERM 是进程管理器和容器常用的终止信号。
 			signalCtx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 

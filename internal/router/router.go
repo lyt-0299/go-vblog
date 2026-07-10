@@ -9,16 +9,19 @@ import (
 	"vblog-stage1-book-api/internal/pkg/response"
 )
 
+// RouteRegistrar 是所有业务 Handler 统一实现的路由注册契约。
 type RouteRegistrar interface {
 	RegisterRoutes(gin.IRouter)
 }
 
+// Dependencies 是创建 Gin Engine 所需的 HTTP 层依赖。
 type Dependencies struct {
 	Config   config.Config
 	Logger   *slog.Logger
 	Handlers []RouteRegistrar
 }
 
+// New 创建 Gin Engine、安装全局中间件并挂载业务路由。
 func New(deps Dependencies) *gin.Engine {
 	if deps.Config.App.Env == "prod" {
 		gin.SetMode(gin.ReleaseMode)
@@ -52,6 +55,7 @@ func New(deps Dependencies) *gin.Engine {
 	v1 := r.Group("/api/v1")
 
 	for _, handler := range deps.Handlers {
+		// Router 只依赖统一接口，不需要知道 Handler 属于哪个业务包。
 		handler.RegisterRoutes(v1)
 	}
 

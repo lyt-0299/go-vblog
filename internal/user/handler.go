@@ -13,10 +13,12 @@ type Handler struct {
 	userService *Service
 }
 
+// NewHandler 注入 User Service，创建 HTTP Handler。
 func NewHandler(userService *Service) *Handler {
 	return &Handler{userService: userService}
 }
 
+// RegisterRoutes 把 User API 挂载到传入的版本路由组。
 func (h *Handler) RegisterRoutes(router gin.IRouter) {
 	users := router.Group("/users")
 	{

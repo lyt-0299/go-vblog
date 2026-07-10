@@ -32,15 +32,15 @@ type Service struct {
 	now          func() time.Time
 }
 
-func NewService(userRepo user.Repository, tokenRepo Repository, log *slog.Logger) *Service {
-	return newService(repositoryUserProvider{repo: userRepo}, tokenRepo, log)
+// UserProvider 是 Auth 模块读取用户身份数据所需的最小契约。
+// 正常运行时由 *user.Service 实现，单元测试中可替换为 fake。
+type UserProvider interface {
+	FindByUsername(context.Context, string) (user.User, error)
+	FindByID(context.Context, uint) (user.User, error)
 }
 
-func NewServiceWithUserService(userService *user.Service, tokenRepo Repository, log *slog.Logger) *Service {
-	return newService(userService, tokenRepo, log)
-}
-
-func newService(userProvider UserProvider, tokenRepo Repository, log *slog.Logger) *Service {
+// NewService 注入用户查询、Token 仓库和日志依赖。
+func NewService(userProvider UserProvider, tokenRepo Repository, log *slog.Logger) *Service {
 	return &Service{
 		userProvider: userProvider,
 		tokenRepo:    tokenRepo,
@@ -49,23 +49,6 @@ func newService(userProvider UserProvider, tokenRepo Repository, log *slog.Logge
 		refreshTTL:   DefaultRefreshTokenTTL,
 		now:          time.Now,
 	}
-}
-
-type UserProvider interface {
-	FindByUsername(context.Context, string) (user.User, error)
-	FindByID(context.Context, uint) (user.User, error)
-}
-
-type repositoryUserProvider struct {
-	repo user.Repository
-}
-
-func (p repositoryUserProvider) FindByUsername(ctx context.Context, username string) (user.User, error) {
-	return p.repo.GetByUsername(ctx, username)
-}
-
-func (p repositoryUserProvider) FindByID(ctx context.Context, id uint) (user.User, error) {
-	return p.repo.GetByID(ctx, id)
 }
 
 func (s *Service) Login(ctx context.Context, req LoginRequest) (TokenResponse, error) {

@@ -15,10 +15,12 @@ type Handler struct {
 	authRequired gin.HandlerFunc
 }
 
+// NewHandler 注入 Blog Service 和整组 Blog API 使用的认证中间件。
 func NewHandler(blogService *Service, authRequired gin.HandlerFunc) *Handler {
 	return &Handler{blogService: blogService, authRequired: authRequired}
 }
 
+// RegisterRoutes 把受认证保护的 Blog CRUD 挂载到版本路由组。
 func (h *Handler) RegisterRoutes(router gin.IRouter) {
 	blogs := router.Group("/blogs")
 	blogs.Use(h.authRequired)

@@ -6,6 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
+	"vblog-stage1-book-api/internal/auth"
 	"vblog-stage1-book-api/internal/book"
 	"vblog-stage1-book-api/internal/config"
 	"vblog-stage1-book-api/internal/middleware"
@@ -19,6 +20,7 @@ type Dependencies struct {
 	DB          *gorm.DB
 	BookService *book.Service
 	UserService *user.Service
+	AuthService *auth.Service
 }
 
 func New(deps Dependencies) *gin.Engine {
@@ -58,6 +60,9 @@ func New(deps Dependencies) *gin.Engine {
 
 	// 注册 User 模块路由，最终路径是 /api/v1/users。
 	user.RegisterRoutes(v1, deps.UserService)
+
+	// 注册 Auth 模块路由，最终路径是 /api/v1/auth。
+	auth.RegisterRoutes(v1, deps.AuthService, middleware.Auth(deps.AuthService))
 
 	return r
 }

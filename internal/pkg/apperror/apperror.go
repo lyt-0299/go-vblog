@@ -27,6 +27,14 @@ func BadRequest(message string) *Error {
 	return New(http.StatusBadRequest, 40000, message)
 }
 
+func Unauthorized(message string) *Error {
+	return New(http.StatusUnauthorized, 40100, message)
+}
+
+func Forbidden(message string) *Error {
+	return New(http.StatusForbidden, 40300, message)
+}
+
 func NotFound(message string) *Error {
 	return New(http.StatusNotFound, 40400, message)
 }

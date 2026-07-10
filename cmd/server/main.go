@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+	"vblog-stage1-book-api/internal/auth"
 	"vblog-stage1-book-api/internal/book"
 	"vblog-stage1-book-api/internal/config"
 	"vblog-stage1-book-api/internal/pkg/logger"
@@ -42,7 +43,7 @@ func main() {
 
 	// 学习阶段开启 AutoMigrate，让 GORM 根据 Model 结构体自动创建/更新数据表。
 	if cfg.Database.AutoMigrate {
-		if err := db.AutoMigrate(&book.Book{}, &user.User{}); err != nil {
+		if err := db.AutoMigrate(&book.Book{}, &user.User{}, &auth.Token{}); err != nil {
 			log.Error("auto migrate failed", "error", err)
 			os.Exit(1)
 		}
@@ -56,12 +57,17 @@ func main() {
 	userRepo := user.NewGormRepository(db)
 	userService := user.NewService(userRepo, log)
 
+	// 组装 Auth 模块依赖：Auth 复用 User Repository 校验账号，再用 Token Repository 管登录态。
+	tokenRepo := auth.NewGormRepository(db)
+	authService := auth.NewService(userRepo, tokenRepo, log)
+
 	// 创建 Gin 路由，把配置、日志、业务服务等依赖交给 router 包。
 	engine := router.New(router.Dependencies{
 		Config:      cfg,
 		Logger:      log,
 		BookService: bookService,
 		UserService: userService,
+		AuthService: authService,
 		DB:          db,
 	})
 

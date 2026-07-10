@@ -8,19 +8,22 @@ import (
 )
 
 type Handler struct {
-	authService *Service
+	authService  *Service
+	authRequired gin.HandlerFunc
 }
 
-func RegisterRoutes(group *gin.RouterGroup, authService *Service, authRequired gin.HandlerFunc) {
-	h := &Handler{authService: authService}
+func NewHandler(authService *Service, authRequired gin.HandlerFunc) *Handler {
+	return &Handler{authService: authService, authRequired: authRequired}
+}
 
-	authGroup := group.Group("/auth")
+func (h *Handler) RegisterRoutes(router gin.IRouter) {
+	authGroup := router.Group("/auth")
 	{
 		authGroup.POST("/login", h.Login)
 		authGroup.POST("/refresh", h.Refresh)
 
 		protected := authGroup.Group("")
-		protected.Use(authRequired)
+		protected.Use(h.authRequired)
 		{
 			protected.POST("/logout", h.Logout)
 			protected.GET("/profile", h.Profile)

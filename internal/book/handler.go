@@ -15,12 +15,14 @@ type Handler struct {
 	bookService *Service
 }
 
-func RegisterRoutes(group *gin.RouterGroup, bookService *Service) {
-	// 创建 Handler，并把业务 Service 注入进来。
-	h := &Handler{bookService: bookService}
+func NewHandler(bookService *Service) *Handler {
+	return &Handler{bookService: bookService}
+}
 
+func (h *Handler) RegisterRoutes(router gin.IRouter) {
+	// 创建 Handler，并把业务 Service 注入进来。
 	// 在 /api/v1 下面继续分组，得到 /api/v1/books。
-	books := group.Group("/books")
+	books := router.Group("/books")
 	{
 		// POST /api/v1/books：创建书籍。
 		books.POST("", h.Create)

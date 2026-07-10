@@ -11,14 +11,17 @@ import (
 )
 
 type Handler struct {
-	blogService *Service
+	blogService  *Service
+	authRequired gin.HandlerFunc
 }
 
-func RegisterRoutes(group *gin.RouterGroup, blogService *Service, authRequired gin.HandlerFunc) {
-	h := &Handler{blogService: blogService}
+func NewHandler(blogService *Service, authRequired gin.HandlerFunc) *Handler {
+	return &Handler{blogService: blogService, authRequired: authRequired}
+}
 
-	blogs := group.Group("/blogs")
-	blogs.Use(authRequired)
+func (h *Handler) RegisterRoutes(router gin.IRouter) {
+	blogs := router.Group("/blogs")
+	blogs.Use(h.authRequired)
 	{
 		blogs.POST("", h.Create)
 		blogs.GET("", h.List)

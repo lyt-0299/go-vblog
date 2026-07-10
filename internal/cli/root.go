@@ -1,0 +1,114 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/spf13/cobra"
+
+	"vblog-stage1-book-api/internal/app"
+	"vblog-stage1-book-api/internal/config"
+)
+
+type VersionInfo struct {
+	Version   string
+	Commit    string
+	BuildTime string
+}
+
+func NewRootCommand(info VersionInfo) *cobra.Command {
+	var configPath string
+
+	root := &cobra.Command{
+		Use:           "vblog",
+		Short:         "Vblog operations development API",
+		SilenceUsage:  true,
+		SilenceErrors: true,
+	}
+	root.PersistentFlags().StringVar(&configPath, "config", "configs/config.json", "path to config file")
+
+	versionCommand := newVersionCommand(info)
+	root.AddCommand(versionCommand)
+	root.AddCommand(newServerCommand(&configPath, info))
+	return root
+}
+
+func newVersionCommand(info VersionInfo) *cobra.Command {
+	return &cobra.Command{
+		Use:   "version",
+		Short: "print build version",
+		Run: func(cmd *cobra.Command, _ []string) {
+			fmt.Fprintf(cmd.OutOrStdout(), "version=%s commit=%s build_time=%s\n", info.Version, info.Commit, info.BuildTime)
+		},
+	}
+}
+
+func newServerCommand(configPath *string, info VersionInfo) *cobra.Command {
+	serverCommand := &cobra.Command{
+		Use:   "server",
+		Short: "manage the HTTP server",
+	}
+	serverCommand.AddCommand(newStartCommand(configPath))
+	serverCommand.AddCommand(newServerVersionCommand(info))
+	serverCommand.AddCommand(newMigrateCommand(configPath))
+	return serverCommand
+}
+
+func newStartCommand(configPath *string) *cobra.Command {
+	return &cobra.Command{
+		Use:   "start",
+		Short: "start the HTTP server",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			cfg, err := config.Load(*configPath)
+			if err != nil {
+				return err
+			}
+			signalCtx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+
+			application, err := app.New(signalCtx, cfg)
+			if err != nil {
+				return err
+			}
+			if cfg.Database.AutoMigrate {
+				if err := application.Migrate(signalCtx); err != nil {
+					_ = application.Close(context.Background())
+					return err
+				}
+			}
+			return application.Run(signalCtx)
+		},
+	}
+}
+
+func newServerVersionCommand(info VersionInfo) *cobra.Command {
+	return &cobra.Command{
+		Use:   "version",
+		Short: "print build version",
+		Run: func(cmd *cobra.Command, _ []string) {
+			fmt.Fprintf(cmd.OutOrStdout(), "version=%s commit=%s build_time=%s\n", info.Version, info.Commit, info.BuildTime)
+		},
+	}
+}
+
+func newMigrateCommand(configPath *string) *cobra.Command {
+	return &cobra.Command{
+		Use:   "migrate",
+		Short: "run database migrations",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			cfg, err := config.Load(*configPath)
+			if err != nil {
+				return err
+			}
+			application, err := app.New(cmd.Context(), cfg)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = application.Close(context.Background()) }()
+			return application.Migrate(cmd.Context())
+		},
+	}
+}

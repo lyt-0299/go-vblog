@@ -26,8 +26,10 @@ func TestBookRoutes(t *testing.T) {
 		Config: config.Config{
 			App: config.AppConfig{Name: "test", Env: "test"},
 		},
-		Logger:      log,
-		BookService: bookService,
+		Logger: log,
+		Handlers: []RouteRegistrar{
+			book.NewHandler(bookService),
+		},
 	})
 
 	body := strings.NewReader(`{
@@ -66,9 +68,11 @@ func TestUserRoutes(t *testing.T) {
 		Config: config.Config{
 			App: config.AppConfig{Name: "test", Env: "test"},
 		},
-		Logger:      log,
-		BookService: bookService,
-		UserService: userService,
+		Logger: log,
+		Handlers: []RouteRegistrar{
+			book.NewHandler(bookService),
+			user.NewHandler(userService),
+		},
 	})
 
 	body := strings.NewReader(`{

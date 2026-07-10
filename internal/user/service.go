@@ -28,6 +28,14 @@ func NewService(repo Repository, log *slog.Logger) *Service {
 	}
 }
 
+func (s *Service) FindByUsername(ctx context.Context, username string) (User, error) {
+	return s.repo.GetByUsername(ctx, strings.TrimSpace(username))
+}
+
+func (s *Service) FindByID(ctx context.Context, id uint) (User, error) {
+	return s.repo.GetByID(ctx, id)
+}
+
 func (s *Service) Create(ctx context.Context, req CreateUserRequest) (UserResponse, error) {
 	username := strings.TrimSpace(req.Username)
 	displayName := strings.TrimSpace(req.DisplayName)

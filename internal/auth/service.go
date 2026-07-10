@@ -24,23 +24,48 @@ const (
 )
 
 type Service struct {
-	userRepo   user.Repository
-	tokenRepo  Repository
-	log        *slog.Logger
-	accessTTL  time.Duration
-	refreshTTL time.Duration
-	now        func() time.Time
+	userProvider UserProvider
+	tokenRepo    Repository
+	log          *slog.Logger
+	accessTTL    time.Duration
+	refreshTTL   time.Duration
+	now          func() time.Time
 }
 
 func NewService(userRepo user.Repository, tokenRepo Repository, log *slog.Logger) *Service {
+	return newService(repositoryUserProvider{repo: userRepo}, tokenRepo, log)
+}
+
+func NewServiceWithUserService(userService *user.Service, tokenRepo Repository, log *slog.Logger) *Service {
+	return newService(userService, tokenRepo, log)
+}
+
+func newService(userProvider UserProvider, tokenRepo Repository, log *slog.Logger) *Service {
 	return &Service{
-		userRepo:   userRepo,
-		tokenRepo:  tokenRepo,
-		log:        log,
-		accessTTL:  DefaultAccessTokenTTL,
-		refreshTTL: DefaultRefreshTokenTTL,
-		now:        time.Now,
+		userProvider: userProvider,
+		tokenRepo:    tokenRepo,
+		log:          log,
+		accessTTL:    DefaultAccessTokenTTL,
+		refreshTTL:   DefaultRefreshTokenTTL,
+		now:          time.Now,
 	}
+}
+
+type UserProvider interface {
+	FindByUsername(context.Context, string) (user.User, error)
+	FindByID(context.Context, uint) (user.User, error)
+}
+
+type repositoryUserProvider struct {
+	repo user.Repository
+}
+
+func (p repositoryUserProvider) FindByUsername(ctx context.Context, username string) (user.User, error) {
+	return p.repo.GetByUsername(ctx, username)
+}
+
+func (p repositoryUserProvider) FindByID(ctx context.Context, id uint) (user.User, error) {
+	return p.repo.GetByID(ctx, id)
 }
 
 func (s *Service) Login(ctx context.Context, req LoginRequest) (TokenResponse, error) {
@@ -49,7 +74,7 @@ func (s *Service) Login(ctx context.Context, req LoginRequest) (TokenResponse, e
 		return TokenResponse{}, apperror.BadRequest("username and password are required")
 	}
 
-	item, err := s.userRepo.GetByUsername(ctx, username)
+	item, err := s.userProvider.FindByUsername(ctx, username)
 	if err != nil {
 		if errors.Is(err, user.ErrUserNotFound) {
 			return TokenResponse{}, apperror.Unauthorized("invalid username or password")
@@ -79,7 +104,7 @@ func (s *Service) Validate(ctx context.Context, accessToken string) (Identity, e
 		return Identity{}, err
 	}
 
-	item, err := s.userRepo.GetByID(ctx, token.UserID)
+	item, err := s.userProvider.FindByID(ctx, token.UserID)
 	if err != nil {
 		if errors.Is(err, user.ErrUserNotFound) {
 			return Identity{}, apperror.Unauthorized("invalid token")
@@ -115,7 +140,7 @@ func (s *Service) Refresh(ctx context.Context, refreshToken string) (TokenRespon
 		return TokenResponse{}, err
 	}
 
-	item, err := s.userRepo.GetByID(ctx, token.UserID)
+	item, err := s.userProvider.FindByID(ctx, token.UserID)
 	if err != nil {
 		if errors.Is(err, user.ErrUserNotFound) {
 			return TokenResponse{}, apperror.Unauthorized("invalid token")

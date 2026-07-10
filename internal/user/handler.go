@@ -13,10 +13,12 @@ type Handler struct {
 	userService *Service
 }
 
-func RegisterRoutes(group *gin.RouterGroup, userService *Service) {
-	h := &Handler{userService: userService}
+func NewHandler(userService *Service) *Handler {
+	return &Handler{userService: userService}
+}
 
-	users := group.Group("/users")
+func (h *Handler) RegisterRoutes(router gin.IRouter) {
+	users := router.Group("/users")
 	{
 		users.POST("", h.Create)
 		users.GET("", h.List)

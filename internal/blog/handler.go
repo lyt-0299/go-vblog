@@ -18,6 +18,7 @@ func RegisterRoutes(group *gin.RouterGroup, blogService *Service, authRequired g
 	h := &Handler{blogService: blogService}
 
 	blogs := group.Group("/blogs")
+	// Blog 的读取也涉及草稿可见性，所以本阶段所有路由统一先认证。
 	blogs.Use(authRequired)
 	{
 		blogs.POST("", h.Create)
@@ -30,6 +31,7 @@ func RegisterRoutes(group *gin.RouterGroup, blogService *Service, authRequired g
 }
 
 func (h *Handler) Create(c *gin.Context) {
+	// identity 由认证中间件写入 Gin Context，是当前操作者的可信来源。
 	identity, err := auth.CurrentIdentity(c)
 	if err != nil {
 		_ = c.Error(err)
@@ -42,6 +44,7 @@ func (h *Handler) Create(c *gin.Context) {
 		return
 	}
 
+	// Request.Context 把客户端取消和服务端超时继续传给 Service 与数据库。
 	item, err := h.blogService.Create(c.Request.Context(), identity.User.ID, req)
 	if err != nil {
 		_ = c.Error(err)

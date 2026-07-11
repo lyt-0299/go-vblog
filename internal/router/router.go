@@ -19,6 +19,7 @@ type Dependencies struct {
 	Config   config.Config
 	Logger   *slog.Logger
 	Handlers []RouteRegistrar
+	Audit    gin.HandlerFunc
 }
 
 // New 创建 Gin Engine、安装全局中间件并挂载业务路由。
@@ -41,6 +42,10 @@ func New(deps Dependencies) *gin.Engine {
 
 	// ErrorHandler 统一处理 Handler 里 c.Error(...) 记录的错误。
 	r.Use(middleware.ErrorHandler(deps.Logger))
+	if deps.Audit != nil {
+		// 审计中间件在 c.Next 返回后读取最终 HTTP 状态和错误。
+		r.Use(deps.Audit)
+	}
 
 	// 健康检查接口：只确认服务进程可用，不访问数据库。
 	r.GET("/healthz", func(c *gin.Context) {

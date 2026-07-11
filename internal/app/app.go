@@ -11,6 +11,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"vblog-stage1-book-api/internal/audit"
 	"vblog-stage1-book-api/internal/auth"
 	"vblog-stage1-book-api/internal/blog"
 	"vblog-stage1-book-api/internal/book"
@@ -111,6 +112,11 @@ func (a *App) registerDependencies() error {
 	if err := a.container.Register(ioc.NamespaceDefault, "cmdb.service", cmdbService); err != nil {
 		return err
 	}
+	auditRepo := audit.NewGormRepository(a.db)
+	auditRecorder := audit.NewRecorder(auditRepo, a.log, 512)
+	if err := a.container.Register(ioc.NamespaceDefault, "audit.recorder", auditRecorder); err != nil {
+		return err
+	}
 
 	bookHandler := book.NewHandler(bookService)
 	userHandler := user.NewHandler(userService)
@@ -119,6 +125,7 @@ func (a *App) registerDependencies() error {
 	blogHandler := blog.NewHandler(blogService, authRequired)
 	rbacHandler := rbac.NewHandler(rbacService, authRequired)
 	cmdbHandler := cmdb.NewHandler(cmdbService, authRequired, rbacService)
+	auditHandler := audit.NewHandler(auditRepo, authRequired, rbacService)
 	for _, item := range []struct {
 		name    string
 		handler any
@@ -129,13 +136,14 @@ func (a *App) registerDependencies() error {
 		{name: "blog", handler: blogHandler},
 		{name: "rbac", handler: rbacHandler},
 		{name: "cmdb", handler: cmdbHandler},
+		{name: "audit", handler: auditHandler},
 	} {
 		if err := a.container.Register(ioc.NamespaceController, item.name, item.handler); err != nil {
 			return err
 		}
 	}
 
-	handlers, err := a.routeRegistrars("book", "user", "auth", "blog", "rbac", "cmdb")
+	handlers, err := a.routeRegistrars("book", "user", "auth", "blog", "rbac", "cmdb", "audit")
 	if err != nil {
 		return err
 	}
@@ -144,6 +152,7 @@ func (a *App) registerDependencies() error {
 		Config:   a.cfg,
 		Logger:   a.log,
 		Handlers: handlers,
+		Audit:    audit.Middleware(auditRecorder),
 	})
 	return a.container.Register(ioc.NamespaceAPI, "http.engine", a.engine)
 }
@@ -182,6 +191,8 @@ func (a *App) Migrate(ctx context.Context) error {
 		&cmdb.AssetChange{},
 		&cmdb.SyncRun{},
 		&cmdb.Credential{},
+		&audit.Event{},
+		&audit.Outbox{},
 	); err != nil {
 		return fmt.Errorf("auto migrate: %w", err)
 	}

@@ -41,6 +41,17 @@ func main() {
 		log.Error("open database failed", "error", err)
 		os.Exit(1)
 	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		log.Error("get database pool failed", "error", err)
+		os.Exit(1)
+	}
+	// sqlDB 是真正的连接池；HTTP 停止后再释放，避免请求仍在使用已关闭连接。
+	defer func() {
+		if err := sqlDB.Close(); err != nil {
+			log.Error("close database failed", "error", err)
+		}
+	}()
 
 	// 学习阶段开启 AutoMigrate，让 GORM 根据 Model 结构体自动创建/更新数据表。
 	if cfg.Database.AutoMigrate {

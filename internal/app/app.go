@@ -19,6 +19,7 @@ import (
 	"vblog-stage1-book-api/internal/config"
 	"vblog-stage1-book-api/internal/ioc"
 	"vblog-stage1-book-api/internal/job"
+	"vblog-stage1-book-api/internal/kube"
 	"vblog-stage1-book-api/internal/middleware"
 	"vblog-stage1-book-api/internal/pkg/logger"
 	"vblog-stage1-book-api/internal/rbac"
@@ -134,6 +135,12 @@ func (a *App) registerDependencies() error {
 	if err := a.container.Register(ioc.NamespaceDefault, "job.workers", jobWorkers); err != nil {
 		return err
 	}
+	clusterRepo := kube.NewGormClusterRepository(a.db)
+	kubeFactory := kube.NewClientFactory(clusterRepo, kube.EnvCredentialProvider{})
+	kubeService := kube.NewService(kubeFactory)
+	if err := a.container.Register(ioc.NamespaceDefault, "kube.service", kubeService); err != nil {
+		return err
+	}
 
 	bookHandler := book.NewHandler(bookService)
 	userHandler := user.NewHandler(userService)
@@ -144,6 +151,7 @@ func (a *App) registerDependencies() error {
 	cmdbHandler := cmdb.NewHandler(cmdbService, authRequired, rbacService)
 	auditHandler := audit.NewHandler(auditRepo, authRequired, rbacService)
 	jobHandler := job.NewHandler(jobService, authRequired, rbacService)
+	kubeHandler := kube.NewHandler(kubeService, authRequired, rbacService)
 	for _, item := range []struct {
 		name    string
 		handler any
@@ -156,13 +164,14 @@ func (a *App) registerDependencies() error {
 		{name: "cmdb", handler: cmdbHandler},
 		{name: "audit", handler: auditHandler},
 		{name: "job", handler: jobHandler},
+		{name: "kube", handler: kubeHandler},
 	} {
 		if err := a.container.Register(ioc.NamespaceController, item.name, item.handler); err != nil {
 			return err
 		}
 	}
 
-	handlers, err := a.routeRegistrars("book", "user", "auth", "blog", "rbac", "cmdb", "audit", "job")
+	handlers, err := a.routeRegistrars("book", "user", "auth", "blog", "rbac", "cmdb", "audit", "job", "kube")
 	if err != nil {
 		return err
 	}
@@ -215,6 +224,7 @@ func (a *App) Migrate(ctx context.Context) error {
 		&job.Definition{},
 		&job.Run{},
 		&job.Log{},
+		&kube.Cluster{},
 	); err != nil {
 		return fmt.Errorf("auto migrate: %w", err)
 	}

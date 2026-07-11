@@ -15,6 +15,7 @@ import {
   Space as ASpace,
 } from '@arco-design/web-vue'
 import { getProfile, logout } from '../services/authService.js'
+import { loadAccess } from '../stores/access.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -42,6 +43,7 @@ async function handleLogout() {
 }
 
 onMounted(async () => {
+  await loadAccess()
   try {
     profile.value = await getProfile()
   } catch {
@@ -57,6 +59,7 @@ onMounted(async () => {
       <a-menu :selected-keys="selectedKeys" @menu-item-click="selectMenu">
         <a-menu-item key="blogs">文章管理</a-menu-item>
         <a-menu-item key="users">用户管理</a-menu-item>
+        <a-menu-item key="roles">角色管理</a-menu-item>
       </a-menu>
     </a-layout-sider>
     <a-layout>

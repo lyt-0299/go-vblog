@@ -16,6 +16,7 @@ const router = createRouter({
         { path: 'blogs/new', name: 'blog-create', component: () => import('../views/BlogEditView.vue'), meta: { title: '新建文章' } },
         { path: 'blogs/:id/edit', name: 'blog-edit', component: () => import('../views/BlogEditView.vue'), meta: { title: '编辑文章' } },
         { path: 'users', name: 'users', component: () => import('../views/UserListView.vue'), meta: { title: '用户管理' } },
+        { path: 'roles', name: 'roles', component: () => import('../views/RoleListView.vue'), meta: { title: '角色管理' } },
       ],
     },
     { path: '/:pathMatch(.*)*', redirect: '/admin/blogs' },

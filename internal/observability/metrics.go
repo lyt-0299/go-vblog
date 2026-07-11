@@ -20,20 +20,21 @@ type Metrics struct {
 
 func New(app, env string) *Metrics {
 	registry := prometheus.NewRegistry()
-	m := &Metrics{Registry: registry, HTTPRequests: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "vblog_http_requests_total", Help: "Completed HTTP requests."}, []string{"method", "route", "status"}), HTTPDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "vblog_http_request_duration_seconds", Help: "HTTP request latency.", Buckets: prometheus.DefBuckets}, []string{"method", "route"}), RunningJobs: prometheus.NewGauge(prometheus.GaugeOpts{Name: "vblog_job_running", Help: "Current running jobs."}), RunningReleases: prometheus.NewGauge(prometheus.GaugeOpts{Name: "vblog_release_running", Help: "Current deploying releases."}), AuditDropped: prometheus.NewGauge(prometheus.GaugeOpts{Name: "vblog_audit_dropped_total", Help: "Best-effort audit events dropped by the local queue."})}
+	m := &Metrics{Registry: registry, HTTPRequests: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "vblog_http_requests_total", Help: "Completed HTTP requests."}, []string{"method", "route", "status"}), HTTPDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "vblog_http_request_duration_seconds", Help: "HTTP request latency.", Buckets: prometheus.DefBuckets}, []string{"method", "route"}), RunningJobs: prometheus.NewGauge(prometheus.GaugeOpts{Name: "vblog_job_running", Help: "Current running jobs."}), RunningReleases: prometheus.NewGauge(prometheus.GaugeOpts{Name: "vblog_release_running", Help: "Current deploying releases."}), AuditDropped: prometheus.NewGauge(prometheus.GaugeOpts{Name: "vblog_audit_dropped", Help: "Best-effort audit events dropped since this process started."})}
 	registry.MustRegister(m.HTTPRequests, m.HTTPDuration, m.RunningJobs, m.RunningReleases, m.AuditDropped, collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}), prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "vblog_build_info", Help: "Application identity, always 1.", ConstLabels: prometheus.Labels{"app": app, "env": env}}, func() float64 { return 1 }))
 	return m
 }
 func (m *Metrics) Middleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		started := time.Now()
+		startedAt := time.Now()
+		method := c.Request.Method
 		c.Next()
 		route := c.FullPath()
 		if route == "" {
 			route = "unmatched"
 		}
-		m.HTTPRequests.WithLabelValues(c.Request.Method, route, strconv.Itoa(c.Writer.Status())).Inc()
-		m.HTTPDuration.WithLabelValues(c.Request.Method, route).Observe(time.Since(started).Seconds())
+		m.HTTPRequests.WithLabelValues(method, route, strconv.Itoa(c.Writer.Status())).Inc()
+		m.HTTPDuration.WithLabelValues(method, route).Observe(time.Since(startedAt).Seconds())
 	}
 }
 func (m *Metrics) Handler() gin.HandlerFunc {

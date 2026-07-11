@@ -1,4 +1,4 @@
-import http, { unwrap } from './http'
+import { http, unwrap } from './http.js'
 
 export async function getMyPermissions() {
   const response = await http.get('/rbac/me/permissions')

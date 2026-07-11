@@ -1,0 +1,55 @@
+{
+  "title": "Vblog Operations Overview",
+  "uid": "vblog-ops-overview",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": { "from": "now-1h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "HTTP requests per second",
+      "targets": [
+        { "refId": "A", "expr": "sum by (route) (rate(vblog_http_requests_total[5m]))" }
+      ],
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 }
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "HTTP P95 latency",
+      "targets": [
+        { "refId": "A", "expr": "histogram_quantile(0.95, sum by (le, route) (rate(vblog_http_request_duration_seconds_bucket[5m])))" }
+      ],
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Running jobs",
+      "targets": [
+        { "refId": "A", "expr": "vblog_job_running" }
+      ],
+      "gridPos": { "h": 6, "w": 8, "x": 0, "y": 8 }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Running releases",
+      "targets": [
+        { "refId": "A", "expr": "vblog_release_running" }
+      ],
+      "gridPos": { "h": 6, "w": 8, "x": 8, "y": 8 }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Dropped audit events",
+      "targets": [
+        { "refId": "A", "expr": "vblog_audit_dropped_total" }
+      ],
+      "gridPos": { "h": 6, "w": 8, "x": 16, "y": 8 }
+    }
+  ]
+}

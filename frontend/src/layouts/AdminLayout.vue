@@ -55,6 +55,7 @@ onMounted(async () => {
     <a-layout-sider class="admin-sider" :width="220">
       <div class="admin-logo">Vblog Admin</div>
       <a-menu :selected-keys="selectedKeys" @menu-item-click="selectMenu">
+        <a-menu-item key="overview">运行概览</a-menu-item>
         <a-menu-item key="blogs">文章管理</a-menu-item>
         <a-menu-item key="users">用户管理</a-menu-item>
         <a-menu-item key="cmdb-hosts">CMDB 主机</a-menu-item>

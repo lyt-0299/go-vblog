@@ -1,0 +1,31 @@
+import { createRouter, createWebHistory } from 'vue-router'
+import { getAccessToken } from '../services/http.js'
+
+const router = createRouter({
+  history: createWebHistory(),
+  routes: [
+    { path: '/', redirect: '/admin/blogs' },
+    { path: '/login', name: 'login', component: () => import('../views/LoginView.vue'), meta: { guestOnly: true } },
+    {
+      path: '/admin',
+      component: () => import('../layouts/AdminLayout.vue'),
+      meta: { requiresAuth: true },
+      children: [
+        { path: '', redirect: '/admin/blogs' },
+        { path: 'blogs', name: 'blogs', component: () => import('../views/BlogListView.vue'), meta: { title: '文章管理' } },
+        { path: 'users', name: 'users', component: () => import('../views/UserListView.vue'), meta: { title: '用户管理' } },
+      ],
+    },
+    { path: '/:pathMatch(.*)*', redirect: '/admin/blogs' },
+  ],
+})
+
+router.beforeEach((to) => {
+  const authenticated = Boolean(getAccessToken())
+  if (to.matched.some((record) => record.meta.requiresAuth) && !authenticated) {
+    return { name: 'login', query: { redirect: to.fullPath } }
+  }
+  if (to.meta.guestOnly && authenticated) return { name: 'blogs' }
+})
+
+export default router

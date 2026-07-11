@@ -1,5 +1,24 @@
 <script setup>
-defineProps({ items: { type: Array, default: () => [] } })
+import { Table as ATable, Tag as ATag } from '@arco-design/web-vue'
+
+defineProps({
+  items: { type: Array, default: () => [] },
+  loading: { type: Boolean, default: false },
+})
+
+const columns = [
+  { title: 'ID', dataIndex: 'id', width: 80 },
+  { title: '标题', dataIndex: 'title' },
+  { title: '作者', dataIndex: 'author_name', width: 140 },
+  { title: '状态', slotName: 'status', width: 120 },
+  { title: '更新时间', slotName: 'updated_at', width: 190 },
+]
+
+const statusColor = {
+  draft: 'orange',
+  published: 'green',
+  archived: 'gray',
+}
 
 function formatTime(value) {
   return value ? new Date(value).toLocaleString() : '-'
@@ -7,10 +26,10 @@ function formatTime(value) {
 </script>
 
 <template>
-  <div class="table-scroll">
-    <table>
-      <thead><tr><th>ID</th><th>标题</th><th>作者</th><th>状态</th><th>更新时间</th></tr></thead>
-      <tbody><tr v-for="item in items" :key="item.id"><td>{{ item.id }}</td><td>{{ item.title }}</td><td>{{ item.author_name || '-' }}</td><td>{{ item.status }}</td><td>{{ formatTime(item.updated_at) }}</td></tr></tbody>
-    </table>
-  </div>
+  <a-table :columns="columns" :data="items" :loading="loading" row-key="id" :pagination="false">
+    <template #status="{ record }">
+      <a-tag :color="statusColor[record.status] || 'blue'">{{ record.status }}</a-tag>
+    </template>
+    <template #updated_at="{ record }">{{ formatTime(record.updated_at) }}</template>
+  </a-table>
 </template>

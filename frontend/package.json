@@ -10,7 +10,10 @@
     "test": "node --test"
   },
   "dependencies": {
-    "vue": "^3.5.0"
+    "@arco-design/web-vue": "^2.57.0",
+    "axios": "^1.7.0",
+    "vue": "^3.5.0",
+    "vue-router": "^4.5.0"
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^6.0.0",

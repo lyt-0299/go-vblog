@@ -200,6 +200,7 @@ func (a *App) registerDependencies() error {
 		Audit:           audit.Middleware(auditRecorder),
 		Metrics:         metrics.Middleware(),
 		MetricsEndpoint: metrics.Handler(),
+		Tracing:         observability.TraceContextMiddleware(),
 		Ready: func(c *gin.Context) error {
 			sqlDB, err := a.db.DB()
 			if err != nil {

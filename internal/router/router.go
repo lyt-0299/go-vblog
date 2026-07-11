@@ -22,6 +22,7 @@ type Dependencies struct {
 	Audit           gin.HandlerFunc
 	Metrics         gin.HandlerFunc
 	MetricsEndpoint gin.HandlerFunc
+	Tracing         gin.HandlerFunc
 	Ready           func(*gin.Context) error
 }
 
@@ -39,6 +40,9 @@ func New(deps Dependencies) *gin.Engine {
 
 	// RequestID 给每个请求生成追踪 ID，方便排查日志。
 	r.Use(middleware.RequestID())
+	if deps.Tracing != nil {
+		r.Use(deps.Tracing)
+	}
 
 	// AccessLog 记录 method/path/status/latency 等访问日志。
 	r.Use(middleware.AccessLog(deps.Logger))

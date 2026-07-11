@@ -3,6 +3,7 @@ package permission
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"testing"
 	"time"
@@ -56,6 +57,34 @@ func TestPermissionServiceOverBufconn(t *testing.T) {
 	}
 	if !response.GetAllowed() || response.GetPolicyVersion() != "policy-v3" || response.GetExpiresUnix() != 130 {
 		t.Fatalf("unexpected response: %v", response)
+	}
+
+	stream, err := client.SyncDecisions(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, subjectID := range []uint64{7, 8} {
+		if err := stream.Send(&permissionv1.SyncDecisionsRequest{Decision: &permissionv1.DecideRequest{
+			SubjectId: subjectID,
+			Service:   "cmdb",
+			Action:    "cmdb:host:read",
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := stream.CloseSend(); err != nil {
+		t.Fatal(err)
+	}
+	first, err := stream.Recv()
+	if err != nil || !first.GetDecision().GetAllowed() {
+		t.Fatalf("first stream response = %v, error = %v", first, err)
+	}
+	second, err := stream.Recv()
+	if err != nil || second.GetDecision().GetAllowed() {
+		t.Fatalf("second stream response = %v, error = %v", second, err)
+	}
+	if _, err := stream.Recv(); err != io.EOF {
+		t.Fatalf("stream end error = %v, want EOF", err)
 	}
 }
 

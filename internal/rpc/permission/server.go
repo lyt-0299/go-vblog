@@ -3,6 +3,7 @@ package permission
 import (
 	"context"
 	"fmt"
+	"io"
 	"time"
 
 	"github.com/google/uuid"
@@ -61,4 +62,28 @@ func (s *Server) WatchPolicy(request *permissionv1.WatchPolicyRequest, stream pe
 		PolicyVersion: s.version,
 		OccurredUnix:  s.clock().Unix(),
 	})
+}
+
+// SyncDecisions 演示双向流的最小安全循环：单 goroutine Recv、判定、Send，取消由 stream.Context 传播。
+func (s *Server) SyncDecisions(stream permissionv1.PermissionService_SyncDecisionsServer) error {
+	for {
+		request, err := stream.Recv()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if request.GetDecision() == nil {
+			return status.Error(codes.InvalidArgument, "decision is required")
+		}
+
+		response, err := s.Decide(stream.Context(), request.GetDecision())
+		if err != nil {
+			return err
+		}
+		if err := stream.Send(&permissionv1.SyncDecisionsResponse{Decision: response}); err != nil {
+			return err
+		}
+	}
 }

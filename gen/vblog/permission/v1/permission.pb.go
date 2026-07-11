@@ -285,6 +285,94 @@ func (x *WatchPolicyResponse) GetOccurredUnix() int64 {
 	return 0
 }
 
+type SyncDecisionsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Decision      *DecideRequest         `protobuf:"bytes,1,opt,name=decision,proto3" json:"decision,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SyncDecisionsRequest) Reset() {
+	*x = SyncDecisionsRequest{}
+	mi := &file_vblog_permission_v1_permission_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SyncDecisionsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SyncDecisionsRequest) ProtoMessage() {}
+
+func (x *SyncDecisionsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_vblog_permission_v1_permission_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SyncDecisionsRequest.ProtoReflect.Descriptor instead.
+func (*SyncDecisionsRequest) Descriptor() ([]byte, []int) {
+	return file_vblog_permission_v1_permission_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *SyncDecisionsRequest) GetDecision() *DecideRequest {
+	if x != nil {
+		return x.Decision
+	}
+	return nil
+}
+
+type SyncDecisionsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Decision      *DecideResponse        `protobuf:"bytes,1,opt,name=decision,proto3" json:"decision,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SyncDecisionsResponse) Reset() {
+	*x = SyncDecisionsResponse{}
+	mi := &file_vblog_permission_v1_permission_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SyncDecisionsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SyncDecisionsResponse) ProtoMessage() {}
+
+func (x *SyncDecisionsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_vblog_permission_v1_permission_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SyncDecisionsResponse.ProtoReflect.Descriptor instead.
+func (*SyncDecisionsResponse) Descriptor() ([]byte, []int) {
+	return file_vblog_permission_v1_permission_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *SyncDecisionsResponse) GetDecision() *DecideResponse {
+	if x != nil {
+		return x.Decision
+	}
+	return nil
+}
+
 var File_vblog_permission_v1_permission_proto protoreflect.FileDescriptor
 
 const file_vblog_permission_v1_permission_proto_rawDesc = "" +
@@ -314,10 +402,15 @@ const file_vblog_permission_v1_permission_proto_rawDesc = "" +
 	"\x13WatchPolicyResponse\x12%\n" +
 	"\x0epolicy_version\x18\x01 \x01(\tR\rpolicyVersion\x12)\n" +
 	"\x10changed_subjects\x18\x02 \x03(\tR\x0fchangedSubjects\x12#\n" +
-	"\roccurred_unix\x18\x03 \x01(\x03R\foccurredUnix2\xca\x01\n" +
+	"\roccurred_unix\x18\x03 \x01(\x03R\foccurredUnix\"V\n" +
+	"\x14SyncDecisionsRequest\x12>\n" +
+	"\bdecision\x18\x01 \x01(\v2\".vblog.permission.v1.DecideRequestR\bdecision\"X\n" +
+	"\x15SyncDecisionsResponse\x12?\n" +
+	"\bdecision\x18\x01 \x01(\v2#.vblog.permission.v1.DecideResponseR\bdecision2\xb6\x02\n" +
 	"\x11PermissionService\x12Q\n" +
 	"\x06Decide\x12\".vblog.permission.v1.DecideRequest\x1a#.vblog.permission.v1.DecideResponse\x12b\n" +
-	"\vWatchPolicy\x12'.vblog.permission.v1.WatchPolicyRequest\x1a(.vblog.permission.v1.WatchPolicyResponse0\x01B<Z:vblog-stage1-book-api/gen/vblog/permission/v1;permissionv1b\x06proto3"
+	"\vWatchPolicy\x12'.vblog.permission.v1.WatchPolicyRequest\x1a(.vblog.permission.v1.WatchPolicyResponse0\x01\x12j\n" +
+	"\rSyncDecisions\x12).vblog.permission.v1.SyncDecisionsRequest\x1a*.vblog.permission.v1.SyncDecisionsResponse(\x010\x01B<Z:vblog-stage1-book-api/gen/vblog/permission/v1;permissionv1b\x06proto3"
 
 var (
 	file_vblog_permission_v1_permission_proto_rawDescOnce sync.Once
@@ -331,25 +424,31 @@ func file_vblog_permission_v1_permission_proto_rawDescGZIP() []byte {
 	return file_vblog_permission_v1_permission_proto_rawDescData
 }
 
-var file_vblog_permission_v1_permission_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
+var file_vblog_permission_v1_permission_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
 var file_vblog_permission_v1_permission_proto_goTypes = []any{
-	(*DecideRequest)(nil),       // 0: vblog.permission.v1.DecideRequest
-	(*DecideResponse)(nil),      // 1: vblog.permission.v1.DecideResponse
-	(*WatchPolicyRequest)(nil),  // 2: vblog.permission.v1.WatchPolicyRequest
-	(*WatchPolicyResponse)(nil), // 3: vblog.permission.v1.WatchPolicyResponse
-	nil,                         // 4: vblog.permission.v1.DecideRequest.ResourceEntry
+	(*DecideRequest)(nil),         // 0: vblog.permission.v1.DecideRequest
+	(*DecideResponse)(nil),        // 1: vblog.permission.v1.DecideResponse
+	(*WatchPolicyRequest)(nil),    // 2: vblog.permission.v1.WatchPolicyRequest
+	(*WatchPolicyResponse)(nil),   // 3: vblog.permission.v1.WatchPolicyResponse
+	(*SyncDecisionsRequest)(nil),  // 4: vblog.permission.v1.SyncDecisionsRequest
+	(*SyncDecisionsResponse)(nil), // 5: vblog.permission.v1.SyncDecisionsResponse
+	nil,                           // 6: vblog.permission.v1.DecideRequest.ResourceEntry
 }
 var file_vblog_permission_v1_permission_proto_depIdxs = []int32{
-	4, // 0: vblog.permission.v1.DecideRequest.resource:type_name -> vblog.permission.v1.DecideRequest.ResourceEntry
-	0, // 1: vblog.permission.v1.PermissionService.Decide:input_type -> vblog.permission.v1.DecideRequest
-	2, // 2: vblog.permission.v1.PermissionService.WatchPolicy:input_type -> vblog.permission.v1.WatchPolicyRequest
-	1, // 3: vblog.permission.v1.PermissionService.Decide:output_type -> vblog.permission.v1.DecideResponse
-	3, // 4: vblog.permission.v1.PermissionService.WatchPolicy:output_type -> vblog.permission.v1.WatchPolicyResponse
-	3, // [3:5] is the sub-list for method output_type
-	1, // [1:3] is the sub-list for method input_type
-	1, // [1:1] is the sub-list for extension type_name
-	1, // [1:1] is the sub-list for extension extendee
-	0, // [0:1] is the sub-list for field type_name
+	6, // 0: vblog.permission.v1.DecideRequest.resource:type_name -> vblog.permission.v1.DecideRequest.ResourceEntry
+	0, // 1: vblog.permission.v1.SyncDecisionsRequest.decision:type_name -> vblog.permission.v1.DecideRequest
+	1, // 2: vblog.permission.v1.SyncDecisionsResponse.decision:type_name -> vblog.permission.v1.DecideResponse
+	0, // 3: vblog.permission.v1.PermissionService.Decide:input_type -> vblog.permission.v1.DecideRequest
+	2, // 4: vblog.permission.v1.PermissionService.WatchPolicy:input_type -> vblog.permission.v1.WatchPolicyRequest
+	4, // 5: vblog.permission.v1.PermissionService.SyncDecisions:input_type -> vblog.permission.v1.SyncDecisionsRequest
+	1, // 6: vblog.permission.v1.PermissionService.Decide:output_type -> vblog.permission.v1.DecideResponse
+	3, // 7: vblog.permission.v1.PermissionService.WatchPolicy:output_type -> vblog.permission.v1.WatchPolicyResponse
+	5, // 8: vblog.permission.v1.PermissionService.SyncDecisions:output_type -> vblog.permission.v1.SyncDecisionsResponse
+	6, // [6:9] is the sub-list for method output_type
+	3, // [3:6] is the sub-list for method input_type
+	3, // [3:3] is the sub-list for extension type_name
+	3, // [3:3] is the sub-list for extension extendee
+	0, // [0:3] is the sub-list for field type_name
 }
 
 func init() { file_vblog_permission_v1_permission_proto_init() }
@@ -363,7 +462,7 @@ func file_vblog_permission_v1_permission_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_vblog_permission_v1_permission_proto_rawDesc), len(file_vblog_permission_v1_permission_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   5,
+			NumMessages:   7,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

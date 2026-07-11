@@ -1,10 +1,20 @@
-import { requestJSON, saveAccessToken } from './http.js'
+import { clearTokenPair, http, saveTokenPair, unwrap } from './http.js'
 
 export async function login(payload) {
-  const result = await requestJSON('/auth/login', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  })
-  saveAccessToken(result.access_token)
-  return result
+  const response = await http.post('/auth/login', payload)
+  const data = unwrap(response)
+  saveTokenPair(data)
+  return data
+}
+
+export async function getProfile() {
+  return unwrap(await http.get('/auth/profile'))
+}
+
+export async function logout() {
+  try {
+    await http.post('/auth/logout')
+  } finally {
+    clearTokenPair()
+  }
 }

@@ -1,4 +1,4 @@
-import { requestJSON } from './http.js'
+import { http, unwrap } from './http.js'
 
 export function buildBlogQuery(filter = {}) {
   const params = new URLSearchParams({
@@ -10,6 +10,7 @@ export function buildBlogQuery(filter = {}) {
   return params.toString()
 }
 
-export function listBlogs(filter, controller) {
-  return requestJSON('/blogs?' + buildBlogQuery(filter), { controller })
+export async function listBlogs(filter, signal) {
+  const response = await http.get('/blogs?' + buildBlogQuery(filter), { signal })
+  return unwrap(response)
 }

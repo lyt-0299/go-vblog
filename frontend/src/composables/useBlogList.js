@@ -22,12 +22,14 @@ export function useBlogList() {
     requestID.value = ''
 
     try {
-      const result = await listBlogs(filter, activeController)
+      const result = await listBlogs(filter, activeController.signal)
       items.value = result.items || []
       total.value = result.total || 0
     } catch (error) {
-      errorMessage.value = error.message
-      requestID.value = error.requestID || ''
+      if (error.code !== 'ERR_CANCELED') {
+        errorMessage.value = error.response?.data?.message || error.message
+        requestID.value = error.response?.data?.request_id || ''
+      }
     } finally {
       loading.value = false
       refreshing.value = false

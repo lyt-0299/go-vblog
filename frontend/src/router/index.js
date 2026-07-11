@@ -4,17 +4,30 @@ import { getAccessToken } from '../services/http.js'
 const router = createRouter({
   history: createWebHistory(),
   routes: [
-    { path: '/', redirect: '/dashboard' },
+    { path: '/', redirect: '/admin/blogs' },
     { path: '/login', name: 'login', component: () => import('../views/LoginView.vue'), meta: { guestOnly: true } },
-    { path: '/dashboard', name: 'dashboard', component: () => import('../views/DashboardView.vue'), meta: { requiresAuth: true } },
-    { path: '/:pathMatch(.*)*', redirect: '/dashboard' },
+    {
+      path: '/admin',
+      component: () => import('../layouts/AdminLayout.vue'),
+      meta: { requiresAuth: true },
+      children: [
+        { path: '', redirect: '/admin/blogs' },
+        { path: 'blogs', name: 'blogs', component: () => import('../views/BlogListView.vue'), meta: { title: '文章管理' } },
+        { path: 'blogs/new', name: 'blog-create', component: () => import('../views/BlogEditView.vue'), meta: { title: '新建文章' } },
+        { path: 'blogs/:id/edit', name: 'blog-edit', component: () => import('../views/BlogEditView.vue'), meta: { title: '编辑文章' } },
+        { path: 'users', name: 'users', component: () => import('../views/UserListView.vue'), meta: { title: '用户管理' } },
+      ],
+    },
+    { path: '/:pathMatch(.*)*', redirect: '/admin/blogs' },
   ],
 })
 
 router.beforeEach((to) => {
   const authenticated = Boolean(getAccessToken())
-  if (to.meta.requiresAuth && !authenticated) return { name: 'login', query: { redirect: to.fullPath } }
-  if (to.meta.guestOnly && authenticated) return { name: 'dashboard' }
+  if (to.matched.some((record) => record.meta.requiresAuth) && !authenticated) {
+    return { name: 'login', query: { redirect: to.fullPath } }
+  }
+  if (to.meta.guestOnly && authenticated) return { name: 'blogs' }
 })
 
 export default router

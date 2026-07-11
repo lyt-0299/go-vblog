@@ -26,4 +26,20 @@ input, select { border: 1px solid #d0d5dd; border-radius: 8px; padding: 10px 12p
 table { border-collapse: collapse; width: 100%; }
 th, td { border-bottom: 1px solid #eaecf0; padding: 13px 8px; text-align: left; }
 th { color: #667085; font-size: 13px; }
+.login-card h1 { margin-bottom: 22px; }
+.login-card .arco-alert { margin-bottom: 18px; }
+.admin-layout { min-height: 100vh; }
+.admin-sider { background: #fff; border-right: 1px solid #e4e7ec; }
+.admin-logo { color: #155eef; font-size: 18px; font-weight: 800; padding: 22px 20px; }
+.admin-header { align-items: center; background: #fff; border-bottom: 1px solid #e4e7ec; display: flex; justify-content: space-between; padding: 0 24px; }
+.admin-content { padding: 0 24px 32px; }
+.admin-breadcrumb { margin: 18px 0; }
+.link-button { background: transparent; color: #155eef; padding: 8px 10px; }
+.block-gap { margin-top: 16px; }
+.pagination-right { display: flex; justify-content: flex-end; }
+.user-name { color: #475467; }
+.editor-alert { margin-bottom: 18px; }
+.editor-alert small { display: block; margin-top: 4px; }
+.editor-spin { display: block; width: 100%; }
+.md-editor { min-height: 520px; }
 @media (max-width: 760px) { .page-header { align-items: flex-start; flex-direction: column; } .form-grid { grid-template-columns: 1fr; } }

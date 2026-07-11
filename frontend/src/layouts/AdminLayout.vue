@@ -1,0 +1,77 @@
+<script setup>
+import { computed, onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import {
+  Breadcrumb as ABreadcrumb,
+  BreadcrumbItem as ABreadcrumbItem,
+  Button as AButton,
+  Layout as ALayout,
+  LayoutContent as ALayoutContent,
+  LayoutHeader as ALayoutHeader,
+  LayoutSider as ALayoutSider,
+  Menu as AMenu,
+  MenuItem as AMenuItem,
+  Message,
+  Space as ASpace,
+} from '@arco-design/web-vue'
+import { getProfile, logout } from '../services/authService.js'
+
+const route = useRoute()
+const router = useRouter()
+const profile = ref(null)
+const loggingOut = ref(false)
+const selectedKeys = computed(() => [String(route.name).startsWith('blog-') ? 'blogs' : route.name])
+const pageTitle = computed(() => route.meta.title || '后台管理')
+const displayName = computed(() => profile.value?.display_name || profile.value?.username || '当前用户')
+
+function selectMenu(key) {
+  router.push({ name: key })
+}
+
+async function handleLogout() {
+  loggingOut.value = true
+  try {
+    await logout()
+    Message.success('已退出登录')
+    await router.replace('/login')
+  } finally {
+    loggingOut.value = false
+  }
+}
+
+onMounted(async () => {
+  try {
+    profile.value = await getProfile()
+  } catch {
+    profile.value = null
+  }
+})
+</script>
+
+<template>
+  <a-layout class="admin-layout">
+    <a-layout-sider class="admin-sider" :width="220">
+      <div class="admin-logo">Vblog Admin</div>
+      <a-menu :selected-keys="selectedKeys" @menu-item-click="selectMenu">
+        <a-menu-item key="blogs">文章管理</a-menu-item>
+        <a-menu-item key="users">用户管理</a-menu-item>
+      </a-menu>
+    </a-layout-sider>
+    <a-layout>
+      <a-layout-header class="admin-header">
+        <strong>运维开发后台</strong>
+        <a-space>
+          <span class="user-name">{{ displayName }}</span>
+          <a-button type="text" :loading="loggingOut" @click="handleLogout">退出</a-button>
+        </a-space>
+      </a-layout-header>
+      <a-layout-content class="admin-content">
+        <a-breadcrumb class="admin-breadcrumb">
+          <a-breadcrumb-item>后台</a-breadcrumb-item>
+          <a-breadcrumb-item>{{ pageTitle }}</a-breadcrumb-item>
+        </a-breadcrumb>
+        <router-view />
+      </a-layout-content>
+    </a-layout>
+  </a-layout>
+</template>

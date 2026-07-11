@@ -91,7 +91,6 @@ http.interceptors.response.use(
     if (status !== 401 || !originalRequest || originalRequest._retry || isLoginRequest) {
       return Promise.reject(error)
     }
-
     if (!getRefreshToken()) {
       clearTokenPair()
       redirectToLogin()

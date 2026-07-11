@@ -12,6 +12,8 @@
   "dependencies": {
     "@arco-design/web-vue": "^2.57.0",
     "axios": "^1.7.0",
+    "dayjs": "^1.11.0",
+    "md-editor-v3": "^6.2.0",
     "vue": "^3.5.0",
     "vue-router": "^4.5.0"
   },

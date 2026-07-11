@@ -2,7 +2,9 @@ package ioc
 
 import (
 	"context"
+	"errors"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -41,6 +43,37 @@ func TestGetAsRejectsWrongType(t *testing.T) {
 	}
 }
 
+func TestContainerInitFailureStillAllowsReverseDestroy(t *testing.T) {
+	container := New()
+	var events []string
+	first := &lifecycleObject{name: "first", events: &events}
+	second := &lifecycleObject{
+		name:    "second",
+		events:  &events,
+		initErr: errors.New("worker startup failed"),
+	}
+
+	if err := container.Register(NamespaceDefault, "first", first); err != nil {
+		t.Fatal(err)
+	}
+	if err := container.Register(NamespaceController, "second", second); err != nil {
+		t.Fatal(err)
+	}
+
+	err := container.Init(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "controller/second") {
+		t.Fatalf("expected object key in init error, got %v", err)
+	}
+	if err := container.Destroy(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	want := []string{"init:first", "init:second", "destroy:second", "destroy:first"}
+	if !reflect.DeepEqual(events, want) {
+		t.Fatalf("events = %#v, want %#v", events, want)
+	}
+}
+
 func TestRegisterRejectsTypedNil(t *testing.T) {
 	container := New()
 	var object *lifecycleObject
@@ -63,13 +96,14 @@ func TestContainerCannotRestartAfterDestroy(t *testing.T) {
 }
 
 type lifecycleObject struct {
-	name   string
-	events *[]string
+	name    string
+	events  *[]string
+	initErr error
 }
 
 func (o *lifecycleObject) Init(context.Context) error {
 	*o.events = append(*o.events, "init:"+o.name)
-	return nil
+	return o.initErr
 }
 
 func (o *lifecycleObject) Destroy(context.Context) error {

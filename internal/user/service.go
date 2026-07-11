@@ -14,6 +14,8 @@ const (
 	DefaultPage     = 1
 	DefaultPageSize = 10
 	MaxPageSize     = 100
+	// bcrypt.GenerateFromPassword 会拒绝超过 72 字节的密码。
+	MaxBcryptPasswordBytes = 72
 )
 
 type Service struct {
@@ -206,6 +208,9 @@ func validateCreateUserInput(username, passwordValue, displayName string) error 
 	}
 	if len(passwordValue) < 6 {
 		return apperror.BadRequest("password length must be at least 6")
+	}
+	if len([]byte(passwordValue)) > MaxBcryptPasswordBytes {
+		return apperror.BadRequest("password must not exceed 72 bytes")
 	}
 	if displayName == "" {
 		return apperror.BadRequest("display_name is required")

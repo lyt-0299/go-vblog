@@ -9,13 +9,20 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/util/retry"
+	"time"
 	"vblog-stage1-book-api/internal/pkg/apperror"
 )
 
-type Service struct{ clients ClientProvider }
+type Service struct {
+	clients         ClientProvider
+	rolloutInterval time.Duration
+}
 
-func NewService(clients ClientProvider) *Service { return &Service{clients: clients} }
+func NewService(clients ClientProvider) *Service {
+	return &Service{clients: clients, rolloutInterval: 2 * time.Second}
+}
 func (s *Service) ListPods(ctx context.Context, clusterID uint, namespace, selector, continueToken string, limit int64) (PodPage, error) {
 	if namespace == "" {
 		return PodPage{}, apperror.BadRequest("namespace is required")
@@ -98,6 +105,52 @@ func (s *Service) UpdateDeploymentImage(ctx context.Context, clusterID uint, nam
 		return appsv1.Deployment{}, mapAPIError(err)
 	}
 	return *updated, nil
+}
+
+func (s *Service) GetDeploymentImage(ctx context.Context, clusterID uint, namespace, name, containerName string) (string, error) {
+	client, err := s.clients.Client(ctx, clusterID)
+	if err != nil {
+		return "", apperror.Internal("connect cluster failed")
+	}
+	item, err := client.AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return "", mapAPIError(err)
+	}
+	for _, container := range item.Spec.Template.Spec.Containers {
+		if container.Name == containerName {
+			return container.Image, nil
+		}
+	}
+	return "", apperror.BadRequest("container not found")
+}
+
+func (s *Service) WaitDeploymentRollout(ctx context.Context, clusterID uint, namespace, name string) error {
+	client, err := s.clients.Client(ctx, clusterID)
+	if err != nil {
+		return apperror.Internal("connect cluster failed")
+	}
+	err = wait.PollUntilContextCancel(ctx, s.rolloutInterval, true, func(ctx context.Context) (bool, error) {
+		item, getErr := client.AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{})
+		if getErr != nil {
+			return false, getErr
+		}
+		return deploymentRolledOut(item), nil
+	})
+	if err != nil {
+		return fmt.Errorf("wait deployment rollout: %w", err)
+	}
+	return nil
+}
+
+func deploymentRolledOut(item *appsv1.Deployment) bool {
+	desired := int32(1)
+	if item.Spec.Replicas != nil {
+		desired = *item.Spec.Replicas
+	}
+	return item.Status.ObservedGeneration >= item.Generation &&
+		item.Status.UpdatedReplicas == desired &&
+		item.Status.AvailableReplicas == desired &&
+		item.Status.UnavailableReplicas == 0
 }
 func mapAPIError(err error) error {
 	var appErr *apperror.Error

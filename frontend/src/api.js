@@ -1,5 +1,15 @@
-const API_BASE_URL = '/api/v1'
+import axios from 'axios'
+
 const TOKEN_KEY = 'stage07_access_token'
+
+const api = axios.create({
+  baseURL: '/api/v1',
+  timeout: 10000,
+  headers: {
+    Accept: 'application/json',
+    'Content-Type': 'application/json',
+  },
+})
 
 export function getAccessToken() {
   return sessionStorage.getItem(TOKEN_KEY)
@@ -15,27 +25,35 @@ export async function requestJSON(path, options = {}) {
   const token = getAccessToken()
 
   try {
-    const response = await fetch(API_BASE_URL + path, {
+    const response = await api.request({
+      url: path,
       ...options,
       signal: controller.signal,
       headers: {
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
         ...(token ? { Authorization: 'Bearer ' + token } : {}),
         ...options.headers,
       },
     })
 
-    const body = await response.json()
-    if (!response.ok || body.code !== 0) {
+    const body = response.data
+    if (body.code !== 0) {
       const error = new Error(body.message || '请求失败')
-      error.status = response.status
+      error.status = response.status || 0
       error.requestID = body.request_id || ''
       throw error
     }
     return body.data
   } catch (error) {
-    if (error.name === 'AbortError') throw new Error('请求超过 10 秒，已取消')
+    if (error.code === 'ERR_CANCELED' || error.code === 'ECONNABORTED') {
+      throw new Error('请求超过 10 秒，已取消')
+    }
+    const body = error.response?.data
+    if (body) {
+      const apiError = new Error(body.message || '请求失败')
+      apiError.status = error.response.status || 0
+      apiError.requestID = body.request_id || ''
+      throw apiError
+    }
     throw error
   } finally {
     window.clearTimeout(timeoutID)
@@ -45,13 +63,17 @@ export async function requestJSON(path, options = {}) {
 export function login(username, password) {
   return requestJSON('/auth/login', {
     method: 'POST',
-    body: JSON.stringify({ username, password }),
+    data: { username, password },
   })
 }
 
-export function listBlogs(filter = {}) {
+export function buildBlogQuery(filter = {}) {
   const params = new URLSearchParams({ page: '1', page_size: '20' })
   if (filter.keyword) params.set('keyword', filter.keyword)
   if (filter.status) params.set('status', filter.status)
-  return requestJSON('/blogs?' + params.toString())
+  return params.toString()
+}
+
+export function listBlogs(filter = {}) {
+  return requestJSON('/blogs?' + buildBlogQuery(filter))
 }

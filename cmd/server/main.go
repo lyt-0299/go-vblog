@@ -32,6 +32,17 @@ func main() {
 		log.Error("open database failed", "error", err)
 		os.Exit(1)
 	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		log.Error("get database pool failed", "error", err)
+		os.Exit(1)
+	}
+	// sqlDB 是真正的连接池；HTTP 停止后再释放，避免请求仍在使用已关闭连接。
+	defer func() {
+		if err := sqlDB.Close(); err != nil {
+			log.Error("close database failed", "error", err)
+		}
+	}()
 
 	if cfg.Database.AutoMigrate {
 		if err := db.AutoMigrate(&book.Book{}); err != nil {

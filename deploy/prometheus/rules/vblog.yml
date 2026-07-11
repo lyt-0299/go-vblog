@@ -2,7 +2,7 @@ groups:
   - name: vblog-recording
     rules:
       - record: vblog:http_request_error_ratio5m
-        expr: sum(rate(vblog_http_requests_total{status=~"5.."}[5m])) / clamp_min(sum(rate(vblog_http_requests_total[5m])), 1)
+        expr: sum(rate(vblog_http_requests_total{status=~"5.."}[5m])) / clamp_min(sum(rate(vblog_http_requests_total[5m])), 1e-9)
       - record: vblog:http_request_p95_seconds5m
         expr: histogram_quantile(0.95, sum by (le, route) (rate(vblog_http_request_duration_seconds_bucket[5m])))
   - name: vblog-alerts
@@ -15,3 +15,10 @@ groups:
         annotations:
           summary: Vblog 5xx ratio is above 5%
           runbook: https://example.invalid/runbooks/vblog-http-errors
+      - alert: VblogAuditEventsDropped
+        expr: delta(vblog_audit_dropped[5m]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: Vblog audit queue dropped events in the last 5 minutes
+          runbook: https://example.invalid/runbooks/vblog-audit-dropped

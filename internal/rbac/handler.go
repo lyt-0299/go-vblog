@@ -24,34 +24,11 @@ func (h *Handler) RegisterRoutes(router gin.IRouter) {
 	group.Use(h.authRequired)
 	{
 		group.GET("/me/permissions", h.MyPermissions)
-		group.GET("/permissions", h.require("rbac:role:list"), h.ListPermissions)
-		group.GET("/roles", h.require("rbac:role:list"), h.ListRoles)
-		group.POST("/roles", h.require("rbac:role:create"), h.CreateRole)
-		group.PUT("/roles/:id/permissions", h.require("rbac:role:grant"), h.ReplaceRolePermissions)
-		group.PUT("/users/:id/roles", h.require("rbac:user:grant"), h.ReplaceUserRoles)
-	}
-}
-
-func (h *Handler) require(code string) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		identity, err := auth.CurrentIdentity(c)
-		if err != nil {
-			_ = c.Error(err)
-			c.Abort()
-			return
-		}
-		allowed, err := h.service.HasPermission(c.Request.Context(), identity.User.ID, code)
-		if err != nil {
-			_ = c.Error(err)
-			c.Abort()
-			return
-		}
-		if !allowed {
-			_ = c.Error(apperror.Forbidden("permission denied: " + code))
-			c.Abort()
-			return
-		}
-		c.Next()
+		group.GET("/permissions", Require(h.service, "rbac:role:list"), h.ListPermissions)
+		group.GET("/roles", Require(h.service, "rbac:role:list"), h.ListRoles)
+		group.POST("/roles", Require(h.service, "rbac:role:create"), h.CreateRole)
+		group.PUT("/roles/:id/permissions", Require(h.service, "rbac:role:grant"), h.ReplaceRolePermissions)
+		group.PUT("/users/:id/roles", Require(h.service, "rbac:user:grant"), h.ReplaceUserRoles)
 	}
 }
 

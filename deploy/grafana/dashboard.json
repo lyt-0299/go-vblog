@@ -47,7 +47,7 @@
       "type": "stat",
       "title": "Dropped audit events",
       "targets": [
-        { "refId": "A", "expr": "vblog_audit_dropped_total" }
+        { "refId": "A", "expr": "vblog_audit_dropped" }
       ],
       "gridPos": { "h": 6, "w": 8, "x": 16, "y": 8 }
     }

@@ -3,6 +3,7 @@ package pipeline
 import (
 	"fmt"
 	"sort"
+	"strings"
 )
 
 const (
@@ -25,38 +26,40 @@ type DAG struct {
 	order []string
 }
 
-func Build(steps []Step) (*DAG, error) {
-	items := make(map[string]Step, len(steps))
-	indegree := make(map[string]int, len(steps))
-	children := make(map[string][]string, len(steps))
-	for _, step := range steps {
+// Build validates step identities and dependencies, then creates a deterministic topological order.
+func Build(input []Step) (*DAG, error) {
+	steps := make(map[string]Step, len(input))
+	indegree := make(map[string]int, len(input))
+	children := make(map[string][]string, len(input))
+	for _, raw := range input {
+		step := raw
+		step.ID = strings.TrimSpace(step.ID)
+		step.Action = strings.TrimSpace(step.Action)
 		if step.ID == "" || step.Action == "" {
 			return nil, fmt.Errorf("step id and action are required")
 		}
-		if _, exists := items[step.ID]; exists {
-			return nil, fmt.Errorf("duplicate step id %s", step.ID)
+		if _, exists := steps[step.ID]; exists {
+			return nil, fmt.Errorf("duplicate step id %q", step.ID)
 		}
-		items[step.ID] = step
+		step.Needs = uniqueStrings(step.Needs)
+		steps[step.ID] = step
 		indegree[step.ID] = 0
 	}
-	for _, step := range steps {
-		seenNeeds := map[string]struct{}{}
+
+	for id, step := range steps {
 		for _, dependency := range step.Needs {
-			if dependency == step.ID {
-				return nil, fmt.Errorf("step %s depends on itself", step.ID)
+			if dependency == id {
+				return nil, fmt.Errorf("step %q depends on itself", id)
 			}
-			if _, exists := items[dependency]; !exists {
-				return nil, fmt.Errorf("step %s needs unknown step %s", step.ID, dependency)
+			if _, exists := steps[dependency]; !exists {
+				return nil, fmt.Errorf("step %q needs unknown step %q", id, dependency)
 			}
-			if _, duplicate := seenNeeds[dependency]; duplicate {
-				continue
-			}
-			seenNeeds[dependency] = struct{}{}
-			indegree[step.ID]++
-			children[dependency] = append(children[dependency], step.ID)
+			indegree[id]++
+			children[dependency] = append(children[dependency], id)
 		}
 	}
-	ready := make([]string, 0)
+
+	ready := make([]string, 0, len(steps))
 	for id, degree := range indegree {
 		if degree == 0 {
 			ready = append(ready, id)
@@ -79,13 +82,16 @@ func Build(steps []Step) (*DAG, error) {
 	if len(order) != len(steps) {
 		return nil, fmt.Errorf("pipeline contains a dependency cycle")
 	}
-	return &DAG{steps: items, order: order}, nil
+	return &DAG{steps: steps, order: order}, nil
 }
 
-func (d *DAG) Order() []string { return append([]string(nil), d.order...) }
+// Order returns a copy so callers cannot mutate the DAG's deterministic order.
+func (d *DAG) Order() []string {
+	return append([]string(nil), d.order...)
+}
 
-// Ready 只返回所有依赖已经成功、并且自身仍处于 Pending 的步骤。
-// 调度器仍需使用数据库唯一键/CAS 防止多个实例重复创建执行。
+// Ready returns pending steps whose dependencies have all succeeded.
+// Persisting a returned step still requires a unique key or CAS in the scheduler.
 func (d *DAG) Ready(status map[string]string) []Step {
 	ready := make([]Step, 0)
 	for _, id := range d.order {
@@ -105,4 +111,21 @@ func (d *DAG) Ready(status map[string]string) []Step {
 		}
 	}
 	return ready
+}
+
+func uniqueStrings(values []string) []string {
+	seen := make(map[string]struct{}, len(values))
+	result := make([]string, 0, len(values))
+	for _, value := range values {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			continue
+		}
+		if _, exists := seen[value]; exists {
+			continue
+		}
+		seen[value] = struct{}{}
+		result = append(result, value)
+	}
+	return result
 }

@@ -23,7 +23,7 @@ export function useBlogList() {
     requestID.value = ''
 
     try {
-      // listBlogs is the existing JavaScript service; this boundary states the response contract during migration.
+      // listBlogs 仍是现有 JavaScript Service；这里用 BlogPage 明确迁移阶段的返回合同。
       const result = (await listBlogs(filter, activeController)) as BlogPage
       items.value = result.items ?? []
       total.value = result.total ?? 0

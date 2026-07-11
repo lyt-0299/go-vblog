@@ -6,7 +6,7 @@ import router from './router/index.js'
 import './styles.css'
 
 const app = createApp(App)
-// Pinia is registered once at the application boundary; page-local loading/filter state remains in composables.
+// Pinia 只在应用入口注册一次；页面局部的加载和筛选状态仍留在 composable 中。
 app.use(createPinia())
 app.use(router)
 app.mount('#app')

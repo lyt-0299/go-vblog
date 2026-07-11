@@ -13,7 +13,8 @@ type Repository interface {
 	Get(context.Context, uint) (Release, error)
 	Approve(context.Context, Release, Approval, string) error
 	BindJob(context.Context, uint, string, uint) error
-	SaveDeployment(context.Context, DeploymentRecord) error
+	SaveDeployment(context.Context, *DeploymentRecord) error
+	SetDeploymentResourceVersion(context.Context, uint, string) error
 	Complete(context.Context, uint, string, string) error
 }
 type GormRepository struct{ db *gorm.DB }
@@ -52,8 +53,11 @@ func (r *GormRepository) BindJob(ctx context.Context, id uint, from string, jobR
 	}
 	return nil
 }
-func (r *GormRepository) SaveDeployment(ctx context.Context, item DeploymentRecord) error {
-	return r.db.WithContext(ctx).Create(&item).Error
+func (r *GormRepository) SaveDeployment(ctx context.Context, item *DeploymentRecord) error {
+	return r.db.WithContext(ctx).Create(item).Error
+}
+func (r *GormRepository) SetDeploymentResourceVersion(ctx context.Context, id uint, resourceVersion string) error {
+	return r.db.WithContext(ctx).Model(&DeploymentRecord{}).Where("id = ?", id).Update("resource_version", resourceVersion).Error
 }
 func (r *GormRepository) Complete(ctx context.Context, id uint, status, failure string) error {
 	return r.db.WithContext(ctx).Model(&Release{}).Where("id = ?", id).Updates(map[string]any{"status": status, "failure": failure}).Error

@@ -29,6 +29,13 @@ func (s *Service) Submit(ctx context.Context, operatorID uint, key string, req S
 	}
 	return run, created, nil
 }
+func (s *Service) SubmitByCode(ctx context.Context, operatorID uint, key, code string, params json.RawMessage) (Run, bool, error) {
+	definition, err := s.repo.GetDefinitionByCode(ctx, code)
+	if err != nil {
+		return Run{}, false, apperror.NotFound("job definition not found")
+	}
+	return s.Submit(ctx, operatorID, key, SubmitRequest{JobID: definition.ID, Params: params})
+}
 func (s *Service) Get(ctx context.Context, id uint) (Run, error) {
 	run, err := s.repo.GetRun(ctx, id)
 	if err != nil {

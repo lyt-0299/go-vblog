@@ -19,6 +19,7 @@ type Repository interface {
 	ListLogs(context.Context, uint, uint64, int) ([]Log, error)
 	RequestCancel(context.Context, uint) error
 	Seed(context.Context) error
+	GetDefinitionByCode(context.Context, string) (Definition, error)
 }
 type GormRepository struct{ db *gorm.DB }
 
@@ -103,6 +104,16 @@ func (r *GormRepository) RequestCancel(ctx context.Context, id uint) error {
 	})
 }
 func (r *GormRepository) Seed(ctx context.Context) error {
-	item := Definition{Code: "http_probe", Name: "HTTP 探测", Executor: "http_probe", TimeoutSeconds: 30, MaxRetry: 1}
-	return r.db.WithContext(ctx).Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "code"}}, DoUpdates: clause.AssignmentColumns([]string{"name", "executor", "timeout_seconds", "max_retry"})}).Create(&item).Error
+	items := []Definition{{Code: "http_probe", Name: "HTTP 探测", Executor: "http_probe", TimeoutSeconds: 30, MaxRetry: 1}, {Code: "release_pipeline", Name: "发布流水线", Executor: "release_pipeline", TimeoutSeconds: 1200, MaxRetry: 0}}
+	for i := range items {
+		if err := r.db.WithContext(ctx).Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "code"}}, DoUpdates: clause.AssignmentColumns([]string{"name", "executor", "timeout_seconds", "max_retry"})}).Create(&items[i]).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (r *GormRepository) GetDefinitionByCode(ctx context.Context, code string) (Definition, error) {
+	var item Definition
+	err := r.db.WithContext(ctx).Where("code = ?", code).First(&item).Error
+	return item, err
 }

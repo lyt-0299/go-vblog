@@ -23,6 +23,7 @@ import (
 	"vblog-stage1-book-api/internal/middleware"
 	"vblog-stage1-book-api/internal/pkg/logger"
 	"vblog-stage1-book-api/internal/rbac"
+	"vblog-stage1-book-api/internal/release"
 	"vblog-stage1-book-api/internal/router"
 	"vblog-stage1-book-api/internal/store"
 	"vblog-stage1-book-api/internal/user"
@@ -141,6 +142,14 @@ func (a *App) registerDependencies() error {
 	if err := a.container.Register(ioc.NamespaceDefault, "kube.service", kubeService); err != nil {
 		return err
 	}
+	releaseRepo := release.NewGormRepository(a.db)
+	releaseService := release.NewService(releaseRepo, jobService)
+	if err := jobRegistry.Register("release_pipeline", release.NewExecutor(kubeService, releaseRepo)); err != nil {
+		return err
+	}
+	if err := a.container.Register(ioc.NamespaceDefault, "release.service", releaseService); err != nil {
+		return err
+	}
 
 	bookHandler := book.NewHandler(bookService)
 	userHandler := user.NewHandler(userService)
@@ -152,6 +161,7 @@ func (a *App) registerDependencies() error {
 	auditHandler := audit.NewHandler(auditRepo, authRequired, rbacService)
 	jobHandler := job.NewHandler(jobService, authRequired, rbacService)
 	kubeHandler := kube.NewHandler(kubeService, authRequired, rbacService)
+	releaseHandler := release.NewHandler(releaseService, authRequired, rbacService)
 	for _, item := range []struct {
 		name    string
 		handler any
@@ -165,13 +175,14 @@ func (a *App) registerDependencies() error {
 		{name: "audit", handler: auditHandler},
 		{name: "job", handler: jobHandler},
 		{name: "kube", handler: kubeHandler},
+		{name: "release", handler: releaseHandler},
 	} {
 		if err := a.container.Register(ioc.NamespaceController, item.name, item.handler); err != nil {
 			return err
 		}
 	}
 
-	handlers, err := a.routeRegistrars("book", "user", "auth", "blog", "rbac", "cmdb", "audit", "job", "kube")
+	handlers, err := a.routeRegistrars("book", "user", "auth", "blog", "rbac", "cmdb", "audit", "job", "kube", "release")
 	if err != nil {
 		return err
 	}
@@ -225,6 +236,9 @@ func (a *App) Migrate(ctx context.Context) error {
 		&job.Run{},
 		&job.Log{},
 		&kube.Cluster{},
+		&release.Release{},
+		&release.Approval{},
+		&release.DeploymentRecord{},
 	); err != nil {
 		return fmt.Errorf("auto migrate: %w", err)
 	}

@@ -16,6 +16,7 @@ h1, h2 { margin: 0; }
 label { color: #475467; display: grid; font-size: 14px; gap: 6px; }
 input, select { border: 1px solid #d0d5dd; border-radius: 8px; padding: 10px 12px; }
 .message { color: #667085; min-height: 22px; }
+.message.error { color: #b42318; }
 .table-scroll { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; }
 th, td { border-bottom: 1px solid #eaecf0; padding: 13px 8px; text-align: left; }

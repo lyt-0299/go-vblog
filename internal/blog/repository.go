@@ -60,6 +60,7 @@ func (r *GormRepository) GetByID(ctx context.Context, id uint) (Blog, error) {
 }
 
 func (r *GormRepository) List(ctx context.Context, filter BlogListFilter) ([]Blog, int64, error) {
+	// 可见性条件必须进入 SQL，否则先分页再过滤会导致 total 和 items 不一致。
 	db := r.db.WithContext(ctx).
 		Model(&Blog{}).
 		Preload("Author").
@@ -80,6 +81,7 @@ func (r *GormRepository) List(ctx context.Context, filter BlogListFilter) ([]Blo
 	}
 
 	var total int64
+	// Count 在 Offset/Limit 之前执行，得到符合全部过滤条件的总记录数。
 	if err := db.Count(&total).Error; err != nil {
 		return nil, 0, fmt.Errorf("count blogs: %w", err)
 	}
@@ -98,6 +100,7 @@ func (r *GormRepository) List(ctx context.Context, filter BlogListFilter) ([]Blo
 }
 
 func (r *GormRepository) UpdateFields(ctx context.Context, id uint, fields map[string]any) (Blog, error) {
+	// map Updates 会写入空字符串等零值，适合实现 PATCH 的“明确清空”语义。
 	result := r.db.WithContext(ctx).
 		Model(&Blog{}).
 		Where("id = ?", id).
@@ -109,6 +112,7 @@ func (r *GormRepository) UpdateFields(ctx context.Context, id uint, fields map[s
 }
 
 func (r *GormRepository) Delete(ctx context.Context, id uint) error {
+	// Blog 含 gorm.DeletedAt，因此 Delete 默认执行软删除而不是物理删除。
 	result := r.db.WithContext(ctx).Delete(&Blog{}, id)
 	if result.Error != nil {
 		return fmt.Errorf("delete blog: %w", result.Error)

@@ -1,0 +1,27 @@
+package config
+
+import "testing"
+
+func TestConfigValidate(t *testing.T) {
+	tests := []struct {
+		name    string
+		change  func(*Config)
+		wantErr bool
+	}{
+		{name: "valid", change: func(*Config) {}},
+		{name: "unknown environment", change: func(c *Config) { c.App.Env = "production" }, wantErr: true},
+		{name: "bad timeout", change: func(c *Config) { c.HTTP.ReadTimeout = "soon" }, wantErr: true},
+		{name: "idle exceeds open", change: func(c *Config) { c.Database.MaxIdleConns = c.Database.MaxOpenConns + 1 }, wantErr: true},
+		{name: "missing dsn", change: func(c *Config) { c.Database.DSN = "" }, wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := defaultConfig()
+			tt.change(&cfg)
+			if err := cfg.Validate(); (err != nil) != tt.wantErr {
+				t.Fatalf("Validate() error = %v, wantErr %v", err, tt.wantErr)
+			}
+		})
+	}
+}

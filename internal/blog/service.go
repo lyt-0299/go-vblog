@@ -16,6 +16,7 @@ const (
 )
 
 type Service struct {
+	// repo 由 main.go 注入；运行时是 GormRepository，单元测试中可替换成 fake。
 	repo Repository
 	log  *slog.Logger
 }
@@ -36,6 +37,7 @@ func (s *Service) Create(ctx context.Context, actorID uint, req CreateBlogReques
 		return BlogResponse{}, err
 	}
 
+	// 作者只能使用认证上下文里的 actorID，不能相信客户端提交的用户 ID。
 	item := Blog{
 		Title:      title,
 		Content:    content,
@@ -136,6 +138,7 @@ func (s *Service) Patch(ctx context.Context, actorID uint, id uint, req PatchBlo
 		return BlogResponse{}, apperror.Forbidden("blog is not allowed to update")
 	}
 
+	// 只把客户端明确提交的字段放进 map，未提交字段不会被覆盖。
 	fields := make(map[string]any)
 	if req.Title != nil {
 		title := strings.TrimSpace(*req.Title)

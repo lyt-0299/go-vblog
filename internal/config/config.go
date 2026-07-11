@@ -3,7 +3,9 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -64,7 +66,51 @@ func Load(path string) (Config, error) {
 
 	// 最后用环境变量覆盖配置文件，方便临时改端口、数据库地址、日志级别。
 	applyEnv(&cfg)
+	if err := cfg.Validate(); err != nil {
+		return Config{}, fmt.Errorf("validate config %s: %w", path, err)
+	}
 	return cfg, nil
+}
+
+// Validate 在进程连接数据库、监听端口前检查配置，避免错误配置运行到一半才暴露。
+func (c Config) Validate() error {
+	if strings.TrimSpace(c.App.Name) == "" {
+		return fmt.Errorf("app.name is required")
+	}
+	switch c.App.Env {
+	case "dev", "test", "prod":
+	default:
+		return fmt.Errorf("app.env must be one of dev, test, prod")
+	}
+	if _, err := net.ResolveTCPAddr("tcp", c.HTTP.Addr); err != nil {
+		return fmt.Errorf("http.addr is invalid: %w", err)
+	}
+	for name, value := range map[string]string{
+		"http.read_timeout": c.HTTP.ReadTimeout, "http.write_timeout": c.HTTP.WriteTimeout,
+		"http.idle_timeout": c.HTTP.IdleTimeout, "database.conn_max_lifetime": c.Database.ConnMaxLifetime,
+		"database.conn_max_idle_time": c.Database.ConnMaxIdleTime,
+	} {
+		duration, err := time.ParseDuration(value)
+		if err != nil || duration <= 0 {
+			return fmt.Errorf("%s must be a positive duration", name)
+		}
+	}
+	if c.Log.Format != "json" && c.Log.Format != "text" {
+		return fmt.Errorf("log.format must be json or text")
+	}
+	if c.Database.Driver != "mysql" {
+		return fmt.Errorf("database.driver must be mysql")
+	}
+	if strings.TrimSpace(c.Database.DSN) == "" {
+		return fmt.Errorf("database.dsn is required")
+	}
+	if c.Database.MaxOpenConns <= 0 || c.Database.MaxIdleConns < 0 {
+		return fmt.Errorf("database connection limits are invalid")
+	}
+	if c.Database.MaxIdleConns > c.Database.MaxOpenConns {
+		return fmt.Errorf("database.max_idle_conns cannot exceed max_open_conns")
+	}
+	return nil
 }
 
 func defaultConfig() Config {

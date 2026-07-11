@@ -33,9 +33,11 @@ async function handleLogout() {
   try {
     await logout()
     Message.success('已退出登录')
-    await router.replace('/login')
+  } catch {
+    Message.warning('服务端退出失败，本地会话已清理')
   } finally {
     loggingOut.value = false
+    await router.replace('/login')
   }
 }
 

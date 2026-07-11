@@ -19,6 +19,7 @@ const router = createRouter({
         { path: 'cmdb/hosts', name: 'cmdb-hosts', component: () => import('../views/cmdb/HostsView.vue'), meta: { title: 'CMDB 主机' } },
         { path: 'jobs/runs/:id', name: 'job-run-detail', component: () => import('../views/jobs/RunDetailView.vue'), meta: { title: '任务详情' } },
         { path: 'overview', name: 'overview', component: () => import('../views/OverviewDashboard.vue'), meta: { title: '运行概览' } },
+        { path: 'roles', name: 'roles', component: () => import('../views/RoleListView.vue'), meta: { title: '角色管理' } },
       ],
     },
     { path: '/:pathMatch(.*)*', redirect: '/admin/blogs' },

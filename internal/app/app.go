@@ -18,6 +18,7 @@ import (
 	"vblog-stage1-book-api/internal/cmdb"
 	"vblog-stage1-book-api/internal/config"
 	"vblog-stage1-book-api/internal/ioc"
+	"vblog-stage1-book-api/internal/job"
 	"vblog-stage1-book-api/internal/middleware"
 	"vblog-stage1-book-api/internal/pkg/logger"
 	"vblog-stage1-book-api/internal/rbac"
@@ -117,6 +118,22 @@ func (a *App) registerDependencies() error {
 	if err := a.container.Register(ioc.NamespaceDefault, "audit.recorder", auditRecorder); err != nil {
 		return err
 	}
+	jobRepo := job.NewGormRepository(a.db)
+	jobService := job.NewService(jobRepo)
+	jobRegistry := job.NewRegistry()
+	if err := jobRegistry.Register("http_probe", job.NewHTTPProbeExecutor()); err != nil {
+		return err
+	}
+	jobWorkers := job.NewWorkerPool(jobRepo, jobRegistry, a.log, a.cfg.App.Name, 2)
+	if err := a.container.Register(ioc.NamespaceDefault, "job.repository", jobRepo); err != nil {
+		return err
+	}
+	if err := a.container.Register(ioc.NamespaceDefault, "job.service", jobService); err != nil {
+		return err
+	}
+	if err := a.container.Register(ioc.NamespaceDefault, "job.workers", jobWorkers); err != nil {
+		return err
+	}
 
 	bookHandler := book.NewHandler(bookService)
 	userHandler := user.NewHandler(userService)
@@ -126,6 +143,7 @@ func (a *App) registerDependencies() error {
 	rbacHandler := rbac.NewHandler(rbacService, authRequired)
 	cmdbHandler := cmdb.NewHandler(cmdbService, authRequired, rbacService)
 	auditHandler := audit.NewHandler(auditRepo, authRequired, rbacService)
+	jobHandler := job.NewHandler(jobService, authRequired, rbacService)
 	for _, item := range []struct {
 		name    string
 		handler any
@@ -137,13 +155,14 @@ func (a *App) registerDependencies() error {
 		{name: "rbac", handler: rbacHandler},
 		{name: "cmdb", handler: cmdbHandler},
 		{name: "audit", handler: auditHandler},
+		{name: "job", handler: jobHandler},
 	} {
 		if err := a.container.Register(ioc.NamespaceController, item.name, item.handler); err != nil {
 			return err
 		}
 	}
 
-	handlers, err := a.routeRegistrars("book", "user", "auth", "blog", "rbac", "cmdb", "audit")
+	handlers, err := a.routeRegistrars("book", "user", "auth", "blog", "rbac", "cmdb", "audit", "job")
 	if err != nil {
 		return err
 	}
@@ -193,6 +212,9 @@ func (a *App) Migrate(ctx context.Context) error {
 		&cmdb.Credential{},
 		&audit.Event{},
 		&audit.Outbox{},
+		&job.Definition{},
+		&job.Run{},
+		&job.Log{},
 	); err != nil {
 		return fmt.Errorf("auto migrate: %w", err)
 	}
@@ -202,6 +224,13 @@ func (a *App) Migrate(ctx context.Context) error {
 	}
 	if err := rbacService.Seed(ctx); err != nil {
 		return fmt.Errorf("seed rbac: %w", err)
+	}
+	jobRepo, err := ioc.GetAs[*job.GormRepository](a.container, ioc.NamespaceDefault, "job.repository")
+	if err != nil {
+		return err
+	}
+	if err := jobRepo.Seed(ctx); err != nil {
+		return fmt.Errorf("seed jobs: %w", err)
 	}
 	a.log.Info("database migration completed")
 	return nil

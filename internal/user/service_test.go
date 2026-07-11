@@ -71,6 +71,20 @@ func TestServiceRejectWeakPassword(t *testing.T) {
 	}
 }
 
+func TestServiceRejectPasswordLongerThanBcryptByteLimit(t *testing.T) {
+	svc, _ := newTestServiceWithRepo()
+
+	// 25 个中文字符经 UTF-8 编码后是 75 字节，已经超过 bcrypt 上限。
+	_, err := svc.Create(context.Background(), CreateUserRequest{
+		Username:    "admin",
+		Password:    strings.Repeat("密", 25),
+		DisplayName: "管理员",
+	})
+	if err == nil {
+		t.Fatal("expected password byte length error")
+	}
+}
+
 func TestServiceListUsersByKeywordAndStatus(t *testing.T) {
 	svc, _ := newTestServiceWithRepo()
 	_, err := svc.Create(context.Background(), CreateUserRequest{

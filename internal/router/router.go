@@ -16,10 +16,13 @@ type RouteRegistrar interface {
 
 // Dependencies 是创建 Gin Engine 所需的 HTTP 层依赖。
 type Dependencies struct {
-	Config   config.Config
-	Logger   *slog.Logger
-	Handlers []RouteRegistrar
-	Audit    gin.HandlerFunc
+	Config          config.Config
+	Logger          *slog.Logger
+	Handlers        []RouteRegistrar
+	Audit           gin.HandlerFunc
+	Metrics         gin.HandlerFunc
+	MetricsEndpoint gin.HandlerFunc
+	Ready           func(*gin.Context) error
 }
 
 // New 创建 Gin Engine、安装全局中间件并挂载业务路由。
@@ -42,6 +45,9 @@ func New(deps Dependencies) *gin.Engine {
 
 	// ErrorHandler 统一处理 Handler 里 c.Error(...) 记录的错误。
 	r.Use(middleware.ErrorHandler(deps.Logger))
+	if deps.Metrics != nil {
+		r.Use(deps.Metrics)
+	}
 	if deps.Audit != nil {
 		// 审计中间件在 c.Next 返回后读取最终 HTTP 状态和错误。
 		r.Use(deps.Audit)
@@ -55,6 +61,18 @@ func New(deps Dependencies) *gin.Engine {
 			"env":    deps.Config.App.Env,
 		})
 	})
+	r.GET("/readyz", func(c *gin.Context) {
+		if deps.Ready != nil {
+			if err := deps.Ready(c); err != nil {
+				c.JSON(503, gin.H{"status": "not_ready", "error": err.Error()})
+				return
+			}
+		}
+		response.Success(c, gin.H{"status": "ready"})
+	})
+	if deps.MetricsEndpoint != nil {
+		r.GET("/metrics", deps.MetricsEndpoint)
+	}
 
 	// 所有业务 API 统一挂在 /api/v1 下面，便于以后做版本升级。
 	v1 := r.Group("/api/v1")

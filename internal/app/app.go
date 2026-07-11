@@ -21,6 +21,7 @@ import (
 	"vblog-stage1-book-api/internal/job"
 	"vblog-stage1-book-api/internal/kube"
 	"vblog-stage1-book-api/internal/middleware"
+	"vblog-stage1-book-api/internal/observability"
 	"vblog-stage1-book-api/internal/pkg/logger"
 	"vblog-stage1-book-api/internal/rbac"
 	"vblog-stage1-book-api/internal/release"
@@ -150,6 +151,11 @@ func (a *App) registerDependencies() error {
 	if err := a.container.Register(ioc.NamespaceDefault, "release.service", releaseService); err != nil {
 		return err
 	}
+	metrics := observability.New(a.cfg.App.Name, a.cfg.App.Env)
+	metricsRefresher := observability.NewRefresher(a.db, metrics, auditRecorder.Dropped, a.log)
+	if err := a.container.Register(ioc.NamespaceDefault, "metrics.refresher", metricsRefresher); err != nil {
+		return err
+	}
 
 	bookHandler := book.NewHandler(bookService)
 	userHandler := user.NewHandler(userService)
@@ -188,10 +194,21 @@ func (a *App) registerDependencies() error {
 	}
 
 	a.engine = router.New(router.Dependencies{
-		Config:   a.cfg,
-		Logger:   a.log,
-		Handlers: handlers,
-		Audit:    audit.Middleware(auditRecorder),
+		Config:          a.cfg,
+		Logger:          a.log,
+		Handlers:        handlers,
+		Audit:           audit.Middleware(auditRecorder),
+		Metrics:         metrics.Middleware(),
+		MetricsEndpoint: metrics.Handler(),
+		Ready: func(c *gin.Context) error {
+			sqlDB, err := a.db.DB()
+			if err != nil {
+				return err
+			}
+			ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
+			defer cancel()
+			return sqlDB.PingContext(ctx)
+		},
 	})
 	return a.container.Register(ioc.NamespaceAPI, "http.engine", a.engine)
 }

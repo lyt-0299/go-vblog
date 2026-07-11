@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 import { Alert as AAlert, Button as AButton, Card as ACard, Message, Pagination as APagination } from '@arco-design/web-vue'
 import BlogFilter from '../components/BlogFilter.vue'
 import BlogTable from '../components/BlogTable.vue'
-import { useBlogList } from '../composables/useBlogList.js'
+import { useBlogList } from '../composables/useBlogList'
 import { deleteBlog } from '../services/blogService.js'
 import { getErrorInfo } from '../services/http.js'
 

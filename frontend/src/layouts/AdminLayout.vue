@@ -57,6 +57,7 @@ onMounted(async () => {
       <a-menu :selected-keys="selectedKeys" @menu-item-click="selectMenu">
         <a-menu-item key="blogs">文章管理</a-menu-item>
         <a-menu-item key="users">用户管理</a-menu-item>
+        <a-menu-item key="cmdb-hosts">CMDB 主机</a-menu-item>
       </a-menu>
     </a-layout-sider>
     <a-layout>

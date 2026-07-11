@@ -1,7 +1,16 @@
-import http, { unwrap } from './http'
+import { http, unwrap } from './http.js'
 
-export async function listHosts(params, signal) {
-  return unwrap(await http.get('/cmdb/hosts', { params, signal }))
+let listController
+
+export async function listHosts(params) {
+  listController?.abort()
+  listController = new AbortController()
+  return unwrap(await http.get('/cmdb/hosts', { params, signal: listController.signal }))
+}
+
+export function cancelHostList() {
+  listController?.abort()
+  listController = undefined
 }
 
 export async function createHost(payload) {

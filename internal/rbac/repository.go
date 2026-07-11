@@ -1,0 +1,166 @@
+package rbac
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+var (
+	ErrRoleNotFound       = errors.New("role not found")
+	ErrRoleCodeDuplicated = errors.New("role code already exists")
+)
+
+type Repository interface {
+	PermissionCodes(context.Context, uint) ([]string, error)
+	ListRoles(context.Context) ([]Role, error)
+	ListPermissions(context.Context) ([]Permission, error)
+	CreateRole(context.Context, *Role, []uint) error
+	ReplaceRolePermissions(context.Context, uint, []uint) error
+	ReplaceUserRoles(context.Context, uint, []uint) error
+	Seed(context.Context, []Permission, []Role) error
+	BootstrapFirstAdmin(context.Context) error
+}
+
+type GormRepository struct{ db *gorm.DB }
+
+func NewGormRepository(db *gorm.DB) *GormRepository { return &GormRepository{db: db} }
+
+func (r *GormRepository) PermissionCodes(ctx context.Context, userID uint) ([]string, error) {
+	var codes []string
+	err := r.db.WithContext(ctx).Table("permissions AS p").
+		Distinct("p.code").
+		Joins("JOIN role_permissions rp ON rp.permission_id = p.id").
+		Joins("JOIN user_roles ur ON ur.role_id = rp.role_id").
+		Where("ur.user_id = ?", userID).
+		Order("p.code ASC").
+		Pluck("p.code", &codes).Error
+	return codes, err
+}
+
+func (r *GormRepository) ListRoles(ctx context.Context) ([]Role, error) {
+	var items []Role
+	err := r.db.WithContext(ctx).Preload("Permissions", func(db *gorm.DB) *gorm.DB {
+		return db.Order("permissions.code ASC")
+	}).Order("code ASC").Find(&items).Error
+	return items, err
+}
+
+func (r *GormRepository) ListPermissions(ctx context.Context) ([]Permission, error) {
+	var items []Permission
+	err := r.db.WithContext(ctx).Order("code ASC").Find(&items).Error
+	return items, err
+}
+
+func (r *GormRepository) CreateRole(ctx context.Context, role *Role, permissionIDs []uint) error {
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(role).Error; err != nil {
+			if errors.Is(err, gorm.ErrDuplicatedKey) {
+				return ErrRoleCodeDuplicated
+			}
+			return err
+		}
+		return replaceRolePermissions(tx, role.ID, permissionIDs)
+	})
+	return err
+}
+
+func (r *GormRepository) ReplaceRolePermissions(ctx context.Context, roleID uint, permissionIDs []uint) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var count int64
+		if err := tx.Model(&Role{}).Where("id = ?", roleID).Count(&count).Error; err != nil {
+			return err
+		}
+		if count == 0 {
+			return ErrRoleNotFound
+		}
+		return replaceRolePermissions(tx, roleID, permissionIDs)
+	})
+}
+
+func replaceRolePermissions(tx *gorm.DB, roleID uint, permissionIDs []uint) error {
+	if err := tx.Where("role_id = ?", roleID).Delete(&RolePermission{}).Error; err != nil {
+		return err
+	}
+	for _, permissionID := range uniqueIDs(permissionIDs) {
+		if err := tx.Create(&RolePermission{RoleID: roleID, PermissionID: permissionID}).Error; err != nil {
+			return fmt.Errorf("bind permission %d: %w", permissionID, err)
+		}
+	}
+	return nil
+}
+
+func (r *GormRepository) ReplaceUserRoles(ctx context.Context, userID uint, roleIDs []uint) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("user_id = ?", userID).Delete(&UserRole{}).Error; err != nil {
+			return err
+		}
+		for _, roleID := range uniqueIDs(roleIDs) {
+			if err := tx.Create(&UserRole{UserID: userID, RoleID: roleID}).Error; err != nil {
+				return fmt.Errorf("bind role %d: %w", roleID, err)
+			}
+		}
+		return nil
+	})
+}
+
+func (r *GormRepository) Seed(ctx context.Context, permissions []Permission, roles []Role) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		for i := range permissions {
+			if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "code"}}, DoUpdates: clause.AssignmentColumns([]string{"name", "description"})}).Create(&permissions[i]).Error; err != nil {
+				return err
+			}
+		}
+		for i := range roles {
+			if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "code"}}, DoUpdates: clause.AssignmentColumns([]string{"name", "description"})}).Create(&roles[i]).Error; err != nil {
+				return err
+			}
+		}
+		var admin Role
+		if err := tx.Where("code = ?", "admin").First(&admin).Error; err != nil {
+			return err
+		}
+		var ids []uint
+		if err := tx.Model(&Permission{}).Pluck("id", &ids).Error; err != nil {
+			return err
+		}
+		return replaceRolePermissions(tx, admin.ID, ids)
+	})
+}
+
+func (r *GormRepository) BootstrapFirstAdmin(ctx context.Context) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var bindings int64
+		if err := tx.Model(&UserRole{}).Count(&bindings).Error; err != nil || bindings > 0 {
+			return err
+		}
+		var userID uint
+		if err := tx.Table("users").Select("id").Order("id ASC").Limit(1).Scan(&userID).Error; err != nil || userID == 0 {
+			return err
+		}
+		var role Role
+		if err := tx.Where("code = ?", "admin").First(&role).Error; err != nil {
+			return err
+		}
+		return tx.Create(&UserRole{UserID: userID, RoleID: role.ID}).Error
+	})
+}
+
+func uniqueIDs(values []uint) []uint {
+	seen := make(map[uint]struct{}, len(values))
+	items := make([]uint, 0, len(values))
+	for _, value := range values {
+		if value == 0 {
+			continue
+		}
+		if _, ok := seen[value]; ok {
+			continue
+		}
+		seen[value] = struct{}{}
+		items = append(items, value)
+	}
+	return items
+}

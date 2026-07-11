@@ -18,6 +18,7 @@ import (
 	"vblog-stage1-book-api/internal/ioc"
 	"vblog-stage1-book-api/internal/middleware"
 	"vblog-stage1-book-api/internal/pkg/logger"
+	"vblog-stage1-book-api/internal/rbac"
 	"vblog-stage1-book-api/internal/router"
 	"vblog-stage1-book-api/internal/store"
 	"vblog-stage1-book-api/internal/user"
@@ -99,11 +100,18 @@ func (a *App) registerDependencies() error {
 		return err
 	}
 
+	rbacRepo := rbac.NewGormRepository(a.db)
+	rbacService := rbac.NewService(rbacRepo, a.log)
+	if err := a.container.Register(ioc.NamespaceDefault, "rbac.service", rbacService); err != nil {
+		return err
+	}
+
 	bookHandler := book.NewHandler(bookService)
 	userHandler := user.NewHandler(userService)
 	authRequired := middleware.Auth(authService)
 	authHandler := auth.NewHandler(authService, authRequired)
 	blogHandler := blog.NewHandler(blogService, authRequired)
+	rbacHandler := rbac.NewHandler(rbacService, authRequired)
 	for _, item := range []struct {
 		name    string
 		handler any
@@ -112,13 +120,14 @@ func (a *App) registerDependencies() error {
 		{name: "user", handler: userHandler},
 		{name: "auth", handler: authHandler},
 		{name: "blog", handler: blogHandler},
+		{name: "rbac", handler: rbacHandler},
 	} {
 		if err := a.container.Register(ioc.NamespaceController, item.name, item.handler); err != nil {
 			return err
 		}
 	}
 
-	handlers, err := a.routeRegistrars("book", "user", "auth", "blog")
+	handlers, err := a.routeRegistrars("book", "user", "auth", "blog", "rbac")
 	if err != nil {
 		return err
 	}
@@ -157,8 +166,19 @@ func (a *App) Migrate(ctx context.Context) error {
 		&user.User{},
 		&auth.Token{},
 		&blog.Blog{},
+		&rbac.Role{},
+		&rbac.Permission{},
+		&rbac.UserRole{},
+		&rbac.RolePermission{},
 	); err != nil {
 		return fmt.Errorf("auto migrate: %w", err)
+	}
+	rbacService, err := ioc.GetAs[*rbac.Service](a.container, ioc.NamespaceDefault, "rbac.service")
+	if err != nil {
+		return err
+	}
+	if err := rbacService.Seed(ctx); err != nil {
+		return fmt.Errorf("seed rbac: %w", err)
 	}
 	a.log.Info("database migration completed")
 	return nil

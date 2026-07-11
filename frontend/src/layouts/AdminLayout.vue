@@ -16,9 +16,11 @@ import {
 } from '@arco-design/web-vue'
 import { getProfile, logout } from '../services/authService.js'
 import { loadAccess } from '../stores/access.js'
+import { useUIStore } from '../stores/ui'
 
 const route = useRoute()
 const router = useRouter()
+const ui = useUIStore()
 const profile = ref(null)
 const loggingOut = ref(false)
 const selectedKeys = computed(() => [String(route.name).startsWith('blog-') ? 'blogs' : route.name])
@@ -54,7 +56,7 @@ onMounted(async () => {
 
 <template>
   <a-layout class="admin-layout">
-    <a-layout-sider class="admin-sider" :width="220">
+    <a-layout-sider class="admin-sider" :width="220" :collapsed="ui.siderCollapsed">
       <div class="admin-logo">Vblog Admin</div>
       <a-menu :selected-keys="selectedKeys" @menu-item-click="selectMenu">
         <a-menu-item key="blogs">文章管理</a-menu-item>
@@ -67,6 +69,7 @@ onMounted(async () => {
       <a-layout-header class="admin-header">
         <strong>运维开发后台</strong>
         <a-space>
+          <a-button type="text" @click="ui.toggleSider">切换侧栏</a-button>
           <span class="user-name">{{ displayName }}</span>
           <a-button type="text" :loading="loggingOut" @click="handleLogout">退出</a-button>
         </a-space>

@@ -14,6 +14,7 @@ import (
 	"vblog-stage1-book-api/internal/auth"
 	"vblog-stage1-book-api/internal/blog"
 	"vblog-stage1-book-api/internal/book"
+	"vblog-stage1-book-api/internal/cmdb"
 	"vblog-stage1-book-api/internal/config"
 	"vblog-stage1-book-api/internal/ioc"
 	"vblog-stage1-book-api/internal/middleware"
@@ -105,6 +106,11 @@ func (a *App) registerDependencies() error {
 	if err := a.container.Register(ioc.NamespaceDefault, "rbac.service", rbacService); err != nil {
 		return err
 	}
+	cmdbRepo := cmdb.NewGormRepository(a.db)
+	cmdbService := cmdb.NewService(cmdbRepo, a.log)
+	if err := a.container.Register(ioc.NamespaceDefault, "cmdb.service", cmdbService); err != nil {
+		return err
+	}
 
 	bookHandler := book.NewHandler(bookService)
 	userHandler := user.NewHandler(userService)
@@ -112,6 +118,7 @@ func (a *App) registerDependencies() error {
 	authHandler := auth.NewHandler(authService, authRequired)
 	blogHandler := blog.NewHandler(blogService, authRequired)
 	rbacHandler := rbac.NewHandler(rbacService, authRequired)
+	cmdbHandler := cmdb.NewHandler(cmdbService, authRequired, rbacService)
 	for _, item := range []struct {
 		name    string
 		handler any
@@ -121,13 +128,14 @@ func (a *App) registerDependencies() error {
 		{name: "auth", handler: authHandler},
 		{name: "blog", handler: blogHandler},
 		{name: "rbac", handler: rbacHandler},
+		{name: "cmdb", handler: cmdbHandler},
 	} {
 		if err := a.container.Register(ioc.NamespaceController, item.name, item.handler); err != nil {
 			return err
 		}
 	}
 
-	handlers, err := a.routeRegistrars("book", "user", "auth", "blog", "rbac")
+	handlers, err := a.routeRegistrars("book", "user", "auth", "blog", "rbac", "cmdb")
 	if err != nil {
 		return err
 	}
@@ -170,6 +178,10 @@ func (a *App) Migrate(ctx context.Context) error {
 		&rbac.Permission{},
 		&rbac.UserRole{},
 		&rbac.RolePermission{},
+		&cmdb.Host{},
+		&cmdb.AssetChange{},
+		&cmdb.SyncRun{},
+		&cmdb.Credential{},
 	); err != nil {
 		return fmt.Errorf("auto migrate: %w", err)
 	}

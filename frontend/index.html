@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Vblog Web 基础练习</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <main class="page-shell">
+      <header class="page-header">
+        <div>
+          <p class="eyebrow">STAGE 07 · WEB FOUNDATION</p>
+          <h1>Vblog 内容控制台</h1>
+          <p class="subtitle">用原生 HTML、CSS 和 JavaScript 联调 Go API</p>
+        </div>
+        <span id="session-state" class="session-state">未登录</span>
+      </header>
+
+      <section class="panel" aria-labelledby="login-title">
+        <div class="section-heading">
+          <div><p class="step">STEP 1</p><h2 id="login-title">先登录获取 Token</h2></div>
+        </div>
+        <form id="login-form" class="form-grid">
+          <label>用户名<input name="username" required minlength="3" maxlength="64" autocomplete="username" /></label>
+          <label>密码<input name="password" type="password" required minlength="6" maxlength="72" autocomplete="current-password" /></label>
+          <button id="login-button" type="submit">登录</button>
+        </form>
+        <p id="login-message" class="message" role="status"></p>
+      </section>
+
+      <section class="panel" aria-labelledby="list-title">
+        <div class="section-heading">
+          <div><p class="step">STEP 2</p><h2 id="list-title">查询博客列表</h2></div>
+          <button id="refresh-button" type="button" disabled>刷新</button>
+        </div>
+        <form id="filter-form" class="form-grid filters">
+          <label>关键字<input name="keyword" type="search" maxlength="128" placeholder="标题或摘要" /></label>
+          <label>状态<select name="status"><option value="">全部</option><option value="draft">草稿</option><option value="published">已发布</option><option value="archived">已归档</option></select></label>
+          <button type="submit" disabled>查询</button>
+        </form>
+        <p id="list-message" class="message" role="status">登录后可以查询。</p>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th>ID</th><th>标题</th><th>作者</th><th>状态</th><th>更新时间</th></tr></thead>
+            <tbody id="blog-rows"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

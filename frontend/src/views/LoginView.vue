@@ -12,6 +12,7 @@ import {
 } from '@arco-design/web-vue'
 import { login } from '../services/authService.js'
 import { getErrorInfo } from '../services/http.js'
+import { passwordByteLimitRule } from '../utils/passwordValidation.js'
 
 const router = useRouter()
 const route = useRoute()
@@ -25,7 +26,8 @@ const rules = {
   ],
   password: [
     { required: true, message: '请输入密码' },
-    { minLength: 6, maxLength: 72, message: '密码长度应为 6 到 72 个字符' },
+    { minLength: 6, message: '密码至少需要 6 个字符' },
+    { validator: passwordByteLimitRule },
   ],
 }
 

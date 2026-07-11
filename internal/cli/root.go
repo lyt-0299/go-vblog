@@ -11,6 +11,7 @@ import (
 
 	"vblog-stage1-book-api/internal/app"
 	"vblog-stage1-book-api/internal/config"
+	"vblog-stage1-book-api/internal/doctor"
 )
 
 type VersionInfo struct {
@@ -35,7 +36,32 @@ func NewRootCommand(info VersionInfo) *cobra.Command {
 	versionCommand := newVersionCommand(info)
 	root.AddCommand(versionCommand)
 	root.AddCommand(newServerCommand(&configPath, info))
+	root.AddCommand(newDoctorCommand(&configPath))
 	return root
+}
+
+func newDoctorCommand(configPath *string) *cobra.Command {
+	var readyURL string
+	command := &cobra.Command{
+		Use:   "doctor",
+		Short: "validate local configuration and optional readiness endpoint",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			checks := []doctor.Check{doctor.ConfigCheck{Path: *configPath}}
+			if readyURL != "" {
+				checks = append(checks, doctor.HTTPCheck{URL: readyURL})
+			}
+			results := doctor.New(checks...).Run(cmd.Context())
+			if err := doctor.WriteJSON(cmd.OutOrStdout(), results); err != nil {
+				return fmt.Errorf("write doctor report: %w", err)
+			}
+			if !doctor.AllOK(results) {
+				return fmt.Errorf("one or more doctor checks failed")
+			}
+			return nil
+		},
+	}
+	command.Flags().StringVar(&readyURL, "ready-url", "", "optional readiness URL to probe")
+	return command
 }
 
 func newVersionCommand(info VersionInfo) *cobra.Command {

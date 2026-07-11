@@ -49,3 +49,18 @@ func TestStartCommandReportsConfigErrorBeforeOpeningDatabase(t *testing.T) {
 		t.Fatalf("expected config error, got %v", err)
 	}
 }
+
+func TestDoctorReportsConfigFailure(t *testing.T) {
+	command := NewRootCommand(VersionInfo{})
+	var output bytes.Buffer
+	command.SetOut(&output)
+	command.SetArgs([]string{"doctor", "--config", "testdata/missing.json"})
+
+	err := command.Execute()
+	if err == nil || !strings.Contains(err.Error(), "doctor checks failed") {
+		t.Fatalf("error = %v", err)
+	}
+	if !strings.Contains(output.String(), `"name": "config"`) || !strings.Contains(output.String(), `"ok": false`) {
+		t.Fatalf("doctor output = %s", output.String())
+	}
+}

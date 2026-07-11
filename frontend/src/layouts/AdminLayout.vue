@@ -12,9 +12,11 @@ import {
   MenuItem as AMenuItem,
 } from '@arco-design/web-vue'
 import { clearAccessToken } from '../services/http.js'
+import { useUIStore } from '../stores/ui'
 
 const route = useRoute()
 const router = useRouter()
+const ui = useUIStore()
 const selectedKeys = computed(() => [route.name])
 const pageTitle = computed(() => route.meta.title || '后台管理')
 
@@ -30,7 +32,7 @@ function logout() {
 
 <template>
   <a-layout class="admin-layout">
-    <a-layout-sider class="admin-sider">
+    <a-layout-sider class="admin-sider" :collapsed="ui.siderCollapsed">
       <div class="admin-logo">Vblog Admin</div>
       <a-menu :selected-keys="selectedKeys" @menu-item-click="selectMenu">
         <a-menu-item key="blogs">文章管理</a-menu-item>
@@ -40,6 +42,7 @@ function logout() {
     <a-layout>
       <a-layout-header class="admin-header">
         <strong>运维开发后台</strong>
+        <button type="button" class="link-button" @click="ui.toggleSider">切换侧栏</button>
         <button type="button" class="link-button" @click="logout">退出</button>
       </a-layout-header>
       <a-layout-content class="admin-content">

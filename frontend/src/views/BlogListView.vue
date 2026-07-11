@@ -3,7 +3,7 @@ import { onMounted, ref } from 'vue'
 import { Alert as AAlert, Card as ACard, Pagination as APagination } from '@arco-design/web-vue'
 import BlogFilter from '../components/BlogFilter.vue'
 import BlogTable from '../components/BlogTable.vue'
-import { useBlogList } from '../composables/useBlogList.js'
+import { useBlogList } from '../composables/useBlogList'
 
 const filter = ref({ page: 1, pageSize: 10 })
 const blogs = useBlogList()

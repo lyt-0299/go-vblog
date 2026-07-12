@@ -15,7 +15,9 @@ import { getErrorInfo } from '../services/http.js'
 import { passwordByteLimitRule } from '../utils/passwordValidation.js'
 
 const router = useRouter()
+// route 提供登录前保存的 redirect Query；router 负责成功后的页面跳转。
 const route = useRoute()
+// loading/errorInfo/form 分别保存提交状态、可展示错误和表单输入。
 const loading = ref(false)
 const errorInfo = ref(null)
 const form = reactive({ username: '', password: '' })

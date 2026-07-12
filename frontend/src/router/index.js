@@ -2,6 +2,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 import { getAccessToken } from '../services/http.js'
 
 const router = createRouter({
+  // history 使用浏览器 History API；生产静态服务器必须配置 SPA fallback。
   history: createWebHistory(),
   routes: [
     { path: '/', redirect: '/admin/blogs' },

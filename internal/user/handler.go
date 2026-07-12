@@ -10,10 +10,12 @@ import (
 )
 
 type Handler struct {
+	// userService 由路由装配时注入；Handler 只通过 Service 进入业务层。
 	userService *Service
 }
 
 func RegisterRoutes(group *gin.RouterGroup, userService *Service) {
+	// group 是 router 创建的 /api/v1 路由组；这里继续挂载 /users 子路由。
 	h := &Handler{userService: userService}
 
 	users := group.Group("/users")
@@ -27,12 +29,14 @@ func RegisterRoutes(group *gin.RouterGroup, userService *Service) {
 }
 
 func (h *Handler) Create(c *gin.Context) {
+	// c 由 Gin 为本次 HTTP 请求创建；req 接收 JSON Body。
 	var req CreateUserRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		_ = c.Error(apperror.BadRequest("invalid user payload: " + err.Error()))
 		return
 	}
 
+	// Request.Context() 把客户端取消传给 Service；item 是不含 password_hash 的 UserResponse。
 	item, err := h.userService.Create(c.Request.Context(), req)
 	if err != nil {
 		_ = c.Error(err)

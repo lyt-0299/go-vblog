@@ -16,6 +16,7 @@ var (
 )
 
 type Repository interface {
+	// Service 只依赖这组数据访问合同；生产由 GormRepository 实现，单元测试由 fakeRepository 实现。
 	Create(ctx context.Context, item User) (User, error)
 	GetByID(ctx context.Context, id uint) (User, error)
 	GetByUsername(ctx context.Context, username string) (User, error)
@@ -26,6 +27,7 @@ type Repository interface {
 }
 
 type GormRepository struct {
+	// db 由应用启动层注入；*gorm.DB 内部复用数据库连接池。
 	db *gorm.DB
 }
 
@@ -34,6 +36,7 @@ func NewGormRepository(db *gorm.DB) *GormRepository {
 }
 
 func (r *GormRepository) Create(ctx context.Context, item User) (User, error) {
+	// ctx 从 Handler 经 Service 传入；WithContext 把取消和 deadline 继续传给数据库驱动。
 	if err := r.db.WithContext(ctx).Create(&item).Error; err != nil {
 		if isDuplicateKeyError(err) {
 			return User{}, ErrUserConflict
@@ -57,6 +60,7 @@ func (r *GormRepository) GetByID(ctx context.Context, id uint) (User, error) {
 
 func (r *GormRepository) GetByUsername(ctx context.Context, username string) (User, error) {
 	var item User
+	// username 是 Service 清洗后的登录名；占位符参数避免手工拼接 SQL。
 	err := r.db.WithContext(ctx).Where("username = ?", username).First(&item).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return User{}, ErrUserNotFound
@@ -68,6 +72,7 @@ func (r *GormRepository) GetByUsername(ctx context.Context, username string) (Us
 }
 
 func (r *GormRepository) List(ctx context.Context, query ListUsersQuery) ([]User, int64, error) {
+	// query 是 Handler 绑定后的分页/筛选 DTO；db 保存公共条件供 Count 和 Find 复用。
 	db := r.db.WithContext(ctx).Model(&User{})
 	if query.Keyword != "" {
 		keyword := "%" + strings.ToLower(query.Keyword) + "%"

@@ -3,6 +3,7 @@ import axios from 'axios'
 const TOKEN_KEY = 'stage07_access_token'
 
 const api = axios.create({
+  // api 是长生命周期 AxiosInstance；所有业务请求共享 baseURL、timeout 和 Header。
   baseURL: '/api/v1',
   timeout: 10000,
   headers: {

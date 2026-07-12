@@ -1,6 +1,7 @@
 import { getAccessToken, listBlogs, login, saveAccessToken } from './api.js'
 
 const loginForm = document.querySelector('#login-form')
+// 以下变量均是 index.html 中的 DOM 节点；事件处理器会读取输入、更新状态并渲染结果。
 const filterForm = document.querySelector('#filter-form')
 const loginButton = document.querySelector('#login-button')
 const refreshButton = document.querySelector('#refresh-button')

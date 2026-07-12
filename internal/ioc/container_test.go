@@ -9,6 +9,7 @@ import (
 )
 
 func TestContainerInitAndDestroyInReverseOrder(t *testing.T) {
+	// container 是被测 IoC 容器；events 记录 Init/Destroy 的真实调用顺序。
 	container := New()
 	var events []string
 	first := &lifecycleObject{name: "first", events: &events}

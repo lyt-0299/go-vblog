@@ -7,6 +7,7 @@ import (
 )
 
 func TestVersionCommands(t *testing.T) {
+	// tests 把命令参数与预期输出放在一起；每个子测试创建新的 Cobra Root。
 	tests := []struct {
 		name string
 		args []string

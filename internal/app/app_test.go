@@ -10,6 +10,7 @@ import (
 )
 
 func TestRouteRegistrarsPreservesConfiguredOrder(t *testing.T) {
+	// container 保存两个 testRegistrar；它们模拟业务模块向 App 注册路由的对象。
 	container := ioc.New()
 	first := &testRegistrar{name: "first"}
 	second := &testRegistrar{name: "second"}

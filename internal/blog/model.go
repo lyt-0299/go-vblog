@@ -33,6 +33,7 @@ func (Blog) TableName() string {
 }
 
 func (b Blog) ToResponse() BlogResponse {
+	// b.Author 由 Repository Preload；响应只带展示名，不暴露完整 User Model。
 	return BlogResponse{
 		ID:         b.ID,
 		Title:      b.Title,

@@ -3,6 +3,7 @@ package blog
 import "time"
 
 type CreateBlogRequest struct {
+	// 字段来自创建文章 JSON；CategoryID 用指针区分未提交与明确选择分类。
 	Title      string `json:"title" binding:"required,min=1,max=128"`
 	Content    string `json:"content" binding:"required,min=1"`
 	Summary    string `json:"summary" binding:"omitempty,max=512"`
@@ -19,6 +20,7 @@ type UpdateBlogRequest struct {
 }
 
 type PatchBlogRequest struct {
+	// PATCH 全部使用指针，Service 才能只更新客户端明确提交的字段，包括空字符串。
 	Title      *string `json:"title" binding:"omitempty,max=128"`
 	Content    *string `json:"content" binding:"omitempty"`
 	Summary    *string `json:"summary" binding:"omitempty,max=512"`

@@ -19,9 +19,11 @@ var (
 
 // Client is a reusable outbound HTTP adapter for operations-platform integrations.
 type Client struct {
+	// httpClient 是进程内复用的 *http.Client；Timeout 为所有出站请求设置总上限。
 	httpClient *http.Client
-	baseURL    *url.URL
-	maxBody    int64
+	// baseURL 是构造阶段校验后的 *url.URL，后续请求只追加受控 path。
+	baseURL *url.URL
+	maxBody int64
 }
 
 func New(rawURL string, timeout time.Duration) (*Client, error) {
@@ -41,12 +43,14 @@ func New(rawURL string, timeout time.Duration) (*Client, error) {
 
 // GetJSON performs an idempotent GET and decodes a size-limited JSON response.
 func (c *Client) GetJSON(ctx context.Context, path string, output any) error {
+	// endpoint 是 *url.URL；JoinPath 会按 URL 规则拼接相对路径。
 	endpoint := c.baseURL.JoinPath(path)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
 	if err != nil {
 		return fmt.Errorf("build provider request: %w", err)
 	}
 	req.Header.Set("Accept", "application/json")
+	// resp 是 *http.Response；ctx 取消和 Client.Timeout 都会中断 Do。
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("call provider: %w", err)
@@ -64,8 +68,8 @@ func (c *Client) GetJSON(ctx context.Context, path string, output any) error {
 		return fmt.Errorf("unexpected provider status %d", resp.StatusCode)
 	}
 
-	reader := io.LimitReader(resp.Body, c.maxBody+1)
-	payload, err := io.ReadAll(reader)
+	// payload 是 []byte；多读 1 字节用于判断响应是否超过 maxBody。
+	payload, err := io.ReadAll(io.LimitReader(resp.Body, c.maxBody+1))
 	if err != nil {
 		return fmt.Errorf("read provider response: %w", err)
 	}

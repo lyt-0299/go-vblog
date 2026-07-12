@@ -50,6 +50,7 @@ func TestGetJSONClassifiesProviderStatus(t *testing.T) {
 
 func TestGetJSONHonorsContextCancellation(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// r.Context() 是服务端请求 Context；客户端取消后它也会结束。
 		<-r.Context().Done()
 	}))
 	defer server.Close()

@@ -24,8 +24,11 @@ const (
 )
 
 type Service struct {
-	userRepo   user.Repository
-	tokenRepo  Repository
+	// userRepo 来自 user 包；生产实现查 users 表，测试由 fakeUserRepository 替换。
+	userRepo user.Repository
+	// tokenRepo 是当前 auth.Repository；生产实现写 tokens 表，测试由 fakeTokenRepository 替换。
+	tokenRepo Repository
+	// log 由 App 注入；TTL 和 now 保存在 Service，便于配置和固定时间测试。
 	log        *slog.Logger
 	accessTTL  time.Duration
 	refreshTTL time.Duration
@@ -33,6 +36,7 @@ type Service struct {
 }
 
 func NewService(userRepo user.Repository, tokenRepo Repository, log *slog.Logger) *Service {
+	// 构造函数只保存依赖和默认值，不查询用户，也不签发 Token。
 	return &Service{
 		userRepo:   userRepo,
 		tokenRepo:  tokenRepo,
@@ -44,11 +48,13 @@ func NewService(userRepo user.Repository, tokenRepo Repository, log *slog.Logger
 }
 
 func (s *Service) Login(ctx context.Context, req LoginRequest) (TokenResponse, error) {
+	// ctx 从 Handler 的 HTTP 请求传入；req 是 Gin 已绑定的 LoginRequest。
 	username := strings.TrimSpace(req.Username)
 	if username == "" || strings.TrimSpace(req.Password) == "" {
 		return TokenResponse{}, apperror.BadRequest("username and password are required")
 	}
 
+	// [user.Repository] GetByUsername 由 User GormRepository 实现；item 包含密码摘要和状态。
 	item, err := s.userRepo.GetByUsername(ctx, username)
 	if err != nil {
 		if errors.Is(err, user.ErrUserNotFound) {
@@ -64,6 +70,7 @@ func (s *Service) Login(ctx context.Context, req LoginRequest) (TokenResponse, e
 		return TokenResponse{}, apperror.Forbidden("user is not allowed to login")
 	}
 
+	// [包内方法] issueTokenPair 生成两张 Token 原文，只把 hash 写入 tokenRepo。
 	result, err := s.issueTokenPair(ctx, item)
 	if err != nil {
 		return TokenResponse{}, err
@@ -74,6 +81,7 @@ func (s *Service) Login(ctx context.Context, req LoginRequest) (TokenResponse, e
 }
 
 func (s *Service) Validate(ctx context.Context, accessToken string) (Identity, error) {
+	// accessToken 来自 Authorization Header；validateToken 会 hash 后查库并检查类型、吊销和过期。
 	token, err := s.validateToken(ctx, accessToken, TokenTypeAccess)
 	if err != nil {
 		return Identity{}, err

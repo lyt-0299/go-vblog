@@ -13,6 +13,7 @@ const (
 )
 
 type Token struct {
+	// TokenHash 保存原文的 SHA-256 结果；TokenPreview 只用于安全定位日志。
 	ID           uint           `gorm:"primaryKey" json:"id"`
 	UserID       uint           `gorm:"not null;index" json:"user_id"`
 	TokenHash    string         `gorm:"size:64;not null;uniqueIndex" json:"-"`
@@ -39,6 +40,7 @@ func (t Token) IsRevoked() bool {
 }
 
 func (t Token) String() string {
+	// t 是当前 Token 模型；日志只拼类型、用户、摘要和状态，绝不返回 TokenHash。
 	return fmt.Sprintf(
 		"token(type=%s,user_id=%d,preview=%s,expires_at=%s,revoked=%t)",
 		t.Type,

@@ -8,10 +8,12 @@ import (
 )
 
 type Handler struct {
+	// authService 由路由装配时注入；Handler 不直接访问 User/Token Repository。
 	authService *Service
 }
 
 func RegisterRoutes(group *gin.RouterGroup, authService *Service, authRequired gin.HandlerFunc) {
+	// group 是 /api/v1 路由组；authRequired 是 middleware.Auth 返回的 gin.HandlerFunc。
 	h := &Handler{authService: authService}
 
 	authGroup := group.Group("/auth")
@@ -29,12 +31,14 @@ func RegisterRoutes(group *gin.RouterGroup, authService *Service, authRequired g
 }
 
 func (h *Handler) Login(c *gin.Context) {
+	// c 由 Gin 为本次请求创建；req 接收登录 JSON Body。
 	var req LoginRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		_ = c.Error(apperror.BadRequest("invalid login payload: " + err.Error()))
 		return
 	}
 
+	// Request.Context() 把客户端取消传给 Service；result 是 TokenResponse。
 	result, err := h.authService.Login(c.Request.Context(), req)
 	if err != nil {
 		_ = c.Error(err)
@@ -45,6 +49,7 @@ func (h *Handler) Login(c *gin.Context) {
 }
 
 func (h *Handler) Logout(c *gin.Context) {
+	// identity 由认证中间件写入当前 Gin Context，不从客户端 JSON 获取。
 	identity, err := CurrentIdentity(c)
 	if err != nil {
 		_ = c.Error(err)

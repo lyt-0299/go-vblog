@@ -6,6 +6,7 @@ import (
 )
 
 type Error struct {
+	// HTTPStatus 给错误中间件写响应状态；Code/Message 进入统一 JSON，内部 cause 不直接暴露。
 	HTTPStatus int
 	Code       int
 	Message    string

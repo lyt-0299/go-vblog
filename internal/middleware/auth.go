@@ -11,6 +11,7 @@ import (
 
 func Auth(authService *auth.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		// c 由 Gin 创建；GetHeader 取本次请求的 Authorization 原文。
 		token, err := parseBearerToken(c.GetHeader("Authorization"))
 		if err != nil {
 			_ = c.Error(err)
@@ -18,6 +19,7 @@ func Auth(authService *auth.Service) gin.HandlerFunc {
 			return
 		}
 
+		// authService 是 App 注入的 *auth.Service；Validate 返回当前用户 Identity。
 		identity, err := authService.Validate(c.Request.Context(), token)
 		if err != nil {
 			_ = c.Error(err)
@@ -25,6 +27,7 @@ func Auth(authService *auth.Service) gin.HandlerFunc {
 			return
 		}
 
+		// [auth 包] 把身份写回同一个 Gin Context，后续 Handler 才能读取。
 		auth.SetIdentity(c, identity)
 		c.Next()
 	}

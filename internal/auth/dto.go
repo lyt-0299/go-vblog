@@ -7,6 +7,7 @@ import (
 )
 
 type LoginRequest struct {
+	// Username/Password 由 Gin 从登录 JSON Body 绑定，Service 再做业务校验。
 	Username string `json:"username" binding:"required,min=3,max=64"`
 	Password string `json:"password" binding:"required,min=6,max=72"`
 }
@@ -25,6 +26,7 @@ type TokenResponse struct {
 }
 
 type Identity struct {
+	// User 是安全的 user.UserResponse；AccessToken 只在当前请求上下文内供登出使用。
 	User        user.UserResponse
 	AccessToken string
 }

@@ -3,6 +3,7 @@ package kafka
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	segmentio "github.com/segmentio/kafka-go"
@@ -17,8 +18,16 @@ func NewWriter(brokers []string) (*WriterAdapter, error) {
 	if len(brokers) == 0 {
 		return nil, fmt.Errorf("at least one kafka broker is required")
 	}
+	cleaned := make([]string, 0, len(brokers))
+	for _, broker := range brokers {
+		broker = strings.TrimSpace(broker)
+		if broker == "" {
+			return nil, fmt.Errorf("kafka broker address must not be empty")
+		}
+		cleaned = append(cleaned, broker)
+	}
 	writer := &segmentio.Writer{
-		Addr:         segmentio.TCP(brokers...),
+		Addr:         segmentio.TCP(cleaned...),
 		Balancer:     &segmentio.Hash{},
 		RequiredAcks: segmentio.RequireAll,
 		Async:        false,
@@ -30,6 +39,7 @@ func NewWriter(brokers []string) (*WriterAdapter, error) {
 func (w *WriterAdapter) Write(ctx context.Context, messages ...audit.BrokerMessage) error {
 	items := make([]segmentio.Message, 0, len(messages))
 	for _, message := range messages {
+		message.Topic = strings.TrimSpace(message.Topic)
 		if message.Topic == "" {
 			return fmt.Errorf("kafka topic is required")
 		}

@@ -51,3 +51,9 @@ func TestConsumerCommitsOnlyAfterHandlerSuccess(t *testing.T) {
 		t.Fatalf("commits after success = %d", reader.commits)
 	}
 }
+
+func TestNewWriterRejectsBlankBroker(t *testing.T) {
+	if _, err := NewWriter([]string{"kafka-1:9092", "  "}); err == nil {
+		t.Fatal("expected blank broker error")
+	}
+}

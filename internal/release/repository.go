@@ -15,7 +15,7 @@ type Repository interface {
 	BindJob(context.Context, uint, string, uint) error
 	SaveDeployment(context.Context, *DeploymentRecord) error
 	SetDeploymentResourceVersion(context.Context, uint, string) error
-	Complete(context.Context, uint, string, string) error
+	Transition(context.Context, uint, string, string, string) error
 }
 type GormRepository struct{ db *gorm.DB }
 
@@ -59,6 +59,18 @@ func (r *GormRepository) SaveDeployment(ctx context.Context, item *DeploymentRec
 func (r *GormRepository) SetDeploymentResourceVersion(ctx context.Context, id uint, resourceVersion string) error {
 	return r.db.WithContext(ctx).Model(&DeploymentRecord{}).Where("id = ?", id).Update("resource_version", resourceVersion).Error
 }
-func (r *GormRepository) Complete(ctx context.Context, id uint, status, failure string) error {
-	return r.db.WithContext(ctx).Model(&Release{}).Where("id = ?", id).Updates(map[string]any{"status": status, "failure": failure}).Error
+func (r *GormRepository) Transition(ctx context.Context, id uint, from, to, failure string) error {
+	if err := ValidateTransition(from, to); err != nil {
+		return err
+	}
+	result := r.db.WithContext(ctx).Model(&Release{}).
+		Where("id = ? AND status = ?", id, from).
+		Updates(map[string]any{"status": to, "failure": failure})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return ErrReleaseConflict
+	}
+	return nil
 }

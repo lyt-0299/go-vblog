@@ -56,7 +56,14 @@ type DeploymentRecord struct {
 	CreatedAt       time.Time `json:"created_at"`
 }
 
-var transitions = map[string]map[string]struct{}{StatusPendingApproval: {StatusApproved: {}, StatusRejected: {}}, StatusApproved: {StatusDeploying: {}}, StatusDeploying: {StatusSuccess: {}, StatusFailed: {}}, StatusFailed: {StatusDeploying: {}, StatusRollingBack: {}}, StatusSuccess: {StatusRollingBack: {}}, StatusRollingBack: {StatusRolledBack: {}, StatusFailed: {}}}
+var transitions = map[string]map[string]struct{}{
+	StatusPendingApproval: {StatusApproved: {}, StatusRejected: {}},
+	StatusApproved:        {StatusDeploying: {}},
+	StatusDeploying:       {StatusSuccess: {}, StatusFailed: {}, StatusRollingBack: {}},
+	StatusFailed:          {StatusDeploying: {}, StatusRollingBack: {}},
+	StatusSuccess:         {StatusRollingBack: {}},
+	StatusRollingBack:     {StatusRolledBack: {}, StatusFailed: {}},
+}
 
 func ValidateTransition(from, to string) error {
 	if _, ok := transitions[from][to]; !ok {

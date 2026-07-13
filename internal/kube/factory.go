@@ -91,6 +91,11 @@ func (f *ClientFactory) Client(ctx context.Context, clusterID uint) (kubernetes.
 		return nil, fmt.Errorf("create kubernetes client: %w", err)
 	}
 	f.mu.Lock()
+	// 另一个 goroutine 可能在本次构建期间已经放入同版本 Client；优先复用先完成者。
+	if existing, exists := f.cache[clusterID]; exists && existing.version == version {
+		f.mu.Unlock()
+		return existing.client, nil
+	}
 	f.cache[clusterID] = cachedClient{client: client, version: version, createdAt: time.Now().UTC()}
 	f.mu.Unlock()
 	return client, nil

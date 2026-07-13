@@ -5,10 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
+
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/util/retry"
 	"vblog-stage1-book-api/internal/pkg/apperror"
 )
@@ -17,8 +21,13 @@ type Service struct{ clients ClientProvider }
 
 func NewService(clients ClientProvider) *Service { return &Service{clients: clients} }
 func (s *Service) ListPods(ctx context.Context, clusterID uint, namespace, selector, continueToken string, limit int64) (PodPage, error) {
-	if namespace == "" {
-		return PodPage{}, apperror.BadRequest("namespace is required")
+	if problems := validation.IsDNS1123Label(namespace); len(problems) > 0 {
+		return PodPage{}, apperror.BadRequest("invalid namespace")
+	}
+	if selector != "" {
+		if _, err := labels.Parse(selector); err != nil {
+			return PodPage{}, apperror.BadRequest("invalid label selector")
+		}
 	}
 	if limit <= 0 || limit > 200 {
 		limit = 100
@@ -55,6 +64,17 @@ func toPodResponse(pod *corev1.Pod) PodResponse {
 	return PodResponse{Name: pod.Name, Namespace: pod.Namespace, UID: string(pod.UID), Node: pod.Spec.NodeName, Phase: string(pod.Status.Phase), Ready: ready, Restarts: restarts, Images: images, Labels: pod.Labels, CreatedAt: pod.CreationTimestamp.Time}
 }
 func (s *Service) StreamPodLogs(ctx context.Context, clusterID uint, namespace, pod, container string, tail int64) (io.ReadCloser, error) {
+	if problems := validation.IsDNS1123Label(namespace); len(problems) > 0 {
+		return nil, apperror.BadRequest("invalid namespace")
+	}
+	if problems := validation.IsDNS1123Subdomain(pod); len(problems) > 0 {
+		return nil, apperror.BadRequest("invalid pod name")
+	}
+	if container != "" {
+		if problems := validation.IsDNS1123Label(container); len(problems) > 0 {
+			return nil, apperror.BadRequest("invalid container name")
+		}
+	}
 	client, err := s.clients.Client(ctx, clusterID)
 	if err != nil {
 		return nil, apperror.Internal("connect cluster failed")
@@ -68,10 +88,23 @@ func (s *Service) StreamPodLogs(ctx context.Context, clusterID uint, namespace, 
 	}
 	return stream, nil
 }
-func (s *Service) UpdateDeploymentImage(ctx context.Context, clusterID uint, namespace, name, containerName, image string) (appsv1.Deployment, error) {
+func (s *Service) UpdateDeploymentImage(ctx context.Context, clusterID uint, namespace, name, containerName, image string) (DeploymentImageResponse, error) {
+	if problems := validation.IsDNS1123Label(namespace); len(problems) > 0 {
+		return DeploymentImageResponse{}, apperror.BadRequest("invalid namespace")
+	}
+	if problems := validation.IsDNS1123Subdomain(name); len(problems) > 0 {
+		return DeploymentImageResponse{}, apperror.BadRequest("invalid deployment name")
+	}
+	if problems := validation.IsDNS1123Label(containerName); len(problems) > 0 {
+		return DeploymentImageResponse{}, apperror.BadRequest("invalid container name")
+	}
+	image = strings.TrimSpace(image)
+	if image == "" || strings.ContainsAny(image, " \t\r\n") {
+		return DeploymentImageResponse{}, apperror.BadRequest("invalid image")
+	}
 	client, err := s.clients.Client(ctx, clusterID)
 	if err != nil {
-		return appsv1.Deployment{}, apperror.Internal("connect cluster failed")
+		return DeploymentImageResponse{}, apperror.Internal("connect cluster failed")
 	}
 	var updated *appsv1.Deployment
 	err = retry.RetryOnConflict(retry.DefaultBackoff, func() error {
@@ -95,9 +128,16 @@ func (s *Service) UpdateDeploymentImage(ctx context.Context, clusterID uint, nam
 		return err
 	})
 	if err != nil {
-		return appsv1.Deployment{}, mapAPIError(err)
+		return DeploymentImageResponse{}, mapAPIError(err)
 	}
-	return *updated, nil
+	return DeploymentImageResponse{
+		Name:            updated.Name,
+		Namespace:       updated.Namespace,
+		Container:       containerName,
+		Image:           image,
+		Generation:      updated.Generation,
+		ResourceVersion: updated.ResourceVersion,
+	}, nil
 }
 func mapAPIError(err error) error {
 	var appErr *apperror.Error

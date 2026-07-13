@@ -29,3 +29,14 @@ type PodPage struct {
 	Continue        string        `json:"continue"`
 	ResourceVersion string        `json:"resource_version"`
 }
+
+// DeploymentImageResponse 是平台自己的响应契约。
+// 不直接返回 appsv1.Deployment，避免把 managedFields、annotations 等集群内部细节暴露给前端。
+type DeploymentImageResponse struct {
+	Name            string `json:"name"`
+	Namespace       string `json:"namespace"`
+	Container       string `json:"container"`
+	Image           string `json:"image"`
+	Generation      int64  `json:"generation"`
+	ResourceVersion string `json:"resource_version"`
+}

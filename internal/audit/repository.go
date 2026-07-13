@@ -77,7 +77,8 @@ func (r *GormRepository) List(ctx context.Context, filter Filter) ([]Event, int6
 		return nil, 0, err
 	}
 	var items []Event
-	err := db.Order("occurred_at DESC").Offset((filter.Page - 1) * filter.Size).Limit(filter.Size).Find(&items).Error
+	// occurred_at 可能相同，追加主键倒序保证分页顺序稳定。
+	err := db.Order("occurred_at DESC, id DESC").Offset((filter.Page - 1) * filter.Size).Limit(filter.Size).Find(&items).Error
 	return items, total, err
 }
 func DecodeOutbox(item Outbox) (Event, error) {

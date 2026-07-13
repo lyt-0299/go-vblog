@@ -40,12 +40,13 @@ func New(deps Dependencies) *gin.Engine {
 	// AccessLog 记录 method/path/status/latency 等访问日志。
 	r.Use(middleware.AccessLog(deps.Logger))
 
-	// ErrorHandler 统一处理 Handler 里 c.Error(...) 记录的错误。
-	r.Use(middleware.ErrorHandler(deps.Logger))
 	if deps.Audit != nil {
-		// 审计中间件在 c.Next 返回后读取最终 HTTP 状态和错误。
+		// Audit 必须包在 ErrorHandler 外层：Gin 按注册顺序进入、按相反顺序返回。
+		// 这样 ErrorHandler 先把 c.Error 转成最终 4xx/5xx，Audit 返回时才能读到真实状态。
 		r.Use(deps.Audit)
 	}
+	// ErrorHandler 统一处理 Handler 里 c.Error(...) 记录的错误。
+	r.Use(middleware.ErrorHandler(deps.Logger))
 
 	// 健康检查接口：只确认服务进程可用，不访问数据库。
 	r.GET("/healthz", func(c *gin.Context) {

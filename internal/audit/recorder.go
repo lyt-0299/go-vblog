@@ -14,6 +14,8 @@ type Recorder struct {
 	log       *slog.Logger
 	queue     chan Event
 	stop      chan struct{}
+	emitMu    sync.RWMutex
+	closed    bool
 	wg        sync.WaitGroup
 	closeOnce sync.Once
 	dropped   atomic.Uint64
@@ -32,6 +34,13 @@ func (r *Recorder) Init(context.Context) error {
 	return nil
 }
 func (r *Recorder) Emit(event Event) bool {
+	// Emit 持有读锁直到本次非阻塞发送结束；Destroy 取得写锁后，后续事件不能再进入队列。
+	r.emitMu.RLock()
+	defer r.emitMu.RUnlock()
+	if r.closed {
+		r.dropped.Add(1)
+		return false
+	}
 	select {
 	case r.queue <- event:
 		return true
@@ -49,22 +58,26 @@ func (r *Recorder) runQueue() {
 	for {
 		select {
 		case event := <-r.queue:
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			err := r.repo.InsertEvent(ctx, event)
-			cancel()
-			if err != nil {
-				r.log.Error("write audit event failed", "event_id", event.EventID, "error", err)
-			}
+			r.persist(event)
 		case <-r.stop:
 			for {
 				select {
 				case event := <-r.queue:
-					_ = r.repo.InsertEvent(context.Background(), event)
+					r.persist(event)
 				default:
 					return
 				}
 			}
 		}
+	}
+}
+
+func (r *Recorder) persist(event Event) {
+	// 每条落库都有独立预算；关闭排空也不能因为数据库永久阻塞而卡死整个进程。
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := r.repo.InsertEvent(ctx, event); err != nil {
+		r.log.Error("write audit event failed", "event_id", event.EventID, "error", err)
 	}
 }
 func (r *Recorder) runOutbox() {
@@ -104,7 +117,13 @@ func (r *Recorder) relayBatch() {
 	}
 }
 func (r *Recorder) Destroy(ctx context.Context) error {
-	r.closeOnce.Do(func() { close(r.stop) })
+	r.closeOnce.Do(func() {
+		// 写锁会等待正在 Emit 的发送结束；closed=true 后不再接受新事件，再通知 worker 排空。
+		r.emitMu.Lock()
+		r.closed = true
+		close(r.stop)
+		r.emitMu.Unlock()
+	})
 	done := make(chan struct{})
 	go func() { r.wg.Wait(); close(done) }()
 	select {

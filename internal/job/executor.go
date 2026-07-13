@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/netip"
+	"net/url"
+	"strings"
 	"time"
 )
 
@@ -45,6 +48,9 @@ func (e *HTTPProbeExecutor) Execute(ctx context.Context, raw json.RawMessage, lo
 	if err := json.Unmarshal(raw, &params); err != nil || params.URL == "" {
 		return nil, fmt.Errorf("url is required")
 	}
+	if err := validateProbeURL(params.URL); err != nil {
+		return nil, err
+	}
 	_ = logs.Write(ctx, "info", "start HTTP probe")
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, params.URL, nil)
 	if err != nil {
@@ -60,4 +66,24 @@ func (e *HTTPProbeExecutor) Execute(ctx context.Context, raw json.RawMessage, lo
 		return result, fmt.Errorf("probe returned %d", response.StatusCode)
 	}
 	return result, nil
+}
+
+func validateProbeURL(raw string) error {
+	parsed, err := url.ParseRequestURI(strings.TrimSpace(raw))
+	if err != nil || parsed.Hostname() == "" {
+		return fmt.Errorf("invalid probe URL")
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return fmt.Errorf("probe URL scheme must be http or https")
+	}
+	hostname := strings.ToLower(parsed.Hostname())
+	if hostname == "localhost" || strings.HasSuffix(hostname, ".localhost") {
+		return fmt.Errorf("probe URL target is not allowed")
+	}
+	if address, parseErr := netip.ParseAddr(hostname); parseErr == nil {
+		if address.IsLoopback() || address.IsPrivate() || address.IsLinkLocalUnicast() || address.IsUnspecified() {
+			return fmt.Errorf("probe URL target is not allowed")
+		}
+	}
+	return nil
 }

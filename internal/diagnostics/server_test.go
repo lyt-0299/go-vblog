@@ -7,7 +7,7 @@ import (
 )
 
 func TestHandlerRequiresToken(t *testing.T) {
-	handler, err := NewHandler(Config{Token: "test-token"})
+	handler, err := NewHandler(Config{Token: "stage17-test-token"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -20,7 +20,7 @@ func TestHandlerRequiresToken(t *testing.T) {
 	}
 
 	request = httptest.NewRequest(http.MethodGet, "/debug/pprof/goroutine?debug=1", nil)
-	request.Header.Set("Authorization", "Bearer test-token")
+	request.Header.Set("Authorization", "Bearer stage17-test-token")
 	response = httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
 	if response.Code != http.StatusOK {
@@ -28,6 +28,20 @@ func TestHandlerRequiresToken(t *testing.T) {
 	}
 	if response.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal("diagnostics response must not be cached")
+	}
+}
+
+func TestHandlerRejectsRawTokenWithoutBearerScheme(t *testing.T) {
+	handler, err := NewHandler(Config{Token: "stage17-test-token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/debug/pprof/goroutine", nil)
+	request.Header.Set("Authorization", "stage17-test-token")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf("status=%d", response.Code)
 	}
 }
 

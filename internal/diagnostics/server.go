@@ -19,8 +19,8 @@ type Config struct {
 
 // NewHandler 使用私有 ServeMux 注册 pprof，避免 import net/http/pprof 后意外污染全局 DefaultServeMux。
 func NewHandler(cfg Config) (http.Handler, error) {
-	if strings.TrimSpace(cfg.Token) == "" {
-		return nil, fmt.Errorf("diagnostics token is required")
+	if len(strings.TrimSpace(cfg.Token)) < 16 {
+		return nil, fmt.Errorf("diagnostics token must contain at least 16 characters")
 	}
 
 	mux := http.NewServeMux()
@@ -34,7 +34,13 @@ func NewHandler(cfg Config) (http.Handler, error) {
 	}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		provided := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		authorization := r.Header.Get("Authorization")
+		if !strings.HasPrefix(authorization, "Bearer ") {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		provided := strings.TrimPrefix(authorization, "Bearer ")
 		if subtle.ConstantTimeCompare([]byte(provided), []byte(cfg.Token)) != 1 {
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			http.Error(w, "unauthorized", http.StatusUnauthorized)

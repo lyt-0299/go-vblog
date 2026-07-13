@@ -15,6 +15,18 @@ type ReplaceUserRolesRequest struct {
 	RoleIDs []uint `json:"role_ids" binding:"required"`
 }
 
+type ReplaceRoleScopesRequest struct {
+	Resource string   `json:"resource" binding:"required,max=64"`
+	Values   []string `json:"values" binding:"required,max=100"`
+}
+
 type PermissionSetResponse struct {
 	Codes []string `json:"codes"`
+}
+
+type DecisionResponse struct {
+	Allowed    bool     `json:"allowed"`
+	Permission string   `json:"permission"`
+	Resource   string   `json:"resource,omitempty"`
+	Scope      []string `json:"scope"`
 }

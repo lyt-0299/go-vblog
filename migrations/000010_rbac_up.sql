@@ -13,8 +13,9 @@ CREATE TABLE roles (
 CREATE TABLE permissions (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   code VARCHAR(128) NOT NULL,
-  name VARCHAR(64) NOT NULL,
-  type VARCHAR(16) NOT NULL,
+  name VARCHAR(128) NOT NULL,
+  type VARCHAR(16) NOT NULL DEFAULT 'api',
+  description VARCHAR(255) NOT NULL DEFAULT '',
   created_at DATETIME(3) NOT NULL,
   updated_at DATETIME(3) NOT NULL,
   PRIMARY KEY (id),
@@ -53,4 +54,14 @@ CREATE TABLE role_menus (
   menu_id BIGINT UNSIGNED NOT NULL,
   PRIMARY KEY (role_id, menu_id),
   KEY idx_role_menus_menu_id (menu_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- role_scopes 把“能执行动作”和“能看到哪些数据”分开；空范围绝不等于全量。
+CREATE TABLE role_scopes (
+  role_id BIGINT UNSIGNED NOT NULL,
+  resource VARCHAR(64) NOT NULL,
+  value VARCHAR(128) NOT NULL,
+  created_at DATETIME(3) NOT NULL,
+  PRIMARY KEY (role_id, resource, value),
+  KEY idx_role_scopes_resource_value (resource, value)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

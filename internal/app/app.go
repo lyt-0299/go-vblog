@@ -170,6 +170,7 @@ func (a *App) Migrate(ctx context.Context) error {
 		&rbac.Permission{},
 		&rbac.UserRole{},
 		&rbac.RolePermission{},
+		&rbac.RoleScope{},
 	); err != nil {
 		return fmt.Errorf("auto migrate: %w", err)
 	}

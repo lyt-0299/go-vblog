@@ -1,8 +1,11 @@
 package cmdb
 
 import (
-	"github.com/gin-gonic/gin"
+	"context"
 	"strconv"
+
+	"github.com/gin-gonic/gin"
+
 	"vblog-stage1-book-api/internal/auth"
 	"vblog-stage1-book-api/internal/pkg/apperror"
 	"vblog-stage1-book-api/internal/pkg/requestid"
@@ -13,10 +16,15 @@ import (
 type Handler struct {
 	service      *Service
 	authRequired gin.HandlerFunc
-	permissions  rbac.PermissionChecker
+	permissions  AuthorizationChecker
 }
 
-func NewHandler(service *Service, authRequired gin.HandlerFunc, permissions rbac.PermissionChecker) *Handler {
+type AuthorizationChecker interface {
+	rbac.PermissionChecker
+	Decide(context.Context, uint, string, string) (rbac.DecisionResponse, error)
+}
+
+func NewHandler(service *Service, authRequired gin.HandlerFunc, permissions AuthorizationChecker) *Handler {
 	return &Handler{service: service, authRequired: authRequired, permissions: permissions}
 }
 
@@ -31,12 +39,22 @@ func (h *Handler) RegisterRoutes(router gin.IRouter) {
 }
 
 func (h *Handler) Create(c *gin.Context) {
+	identity, err := auth.CurrentIdentity(c)
+	if err != nil {
+		_ = c.Error(err)
+		return
+	}
 	var req CreateHostRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		_ = c.Error(apperror.BadRequest("invalid host payload: " + err.Error()))
 		return
 	}
-	item, err := h.service.CreateHost(c.Request.Context(), req)
+	decision, err := h.permissions.Decide(c.Request.Context(), identity.User.ID, "cmdb:host:write", "environment")
+	if err != nil {
+		_ = c.Error(err)
+		return
+	}
+	item, err := h.service.CreateHost(c.Request.Context(), req, decision.Scope)
 	if err != nil {
 		_ = c.Error(err)
 		return
@@ -45,9 +63,19 @@ func (h *Handler) Create(c *gin.Context) {
 }
 
 func (h *Handler) List(c *gin.Context) {
+	identity, err := auth.CurrentIdentity(c)
+	if err != nil {
+		_ = c.Error(err)
+		return
+	}
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	size, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))
-	items, err := h.service.ListHosts(c.Request.Context(), c.Query("keyword"), c.Query("status"), page, size)
+	decision, err := h.permissions.Decide(c.Request.Context(), identity.User.ID, "cmdb:host:list", "environment")
+	if err != nil {
+		_ = c.Error(err)
+		return
+	}
+	items, err := h.service.ListHosts(c.Request.Context(), c.Query("keyword"), c.Query("status"), page, size, decision.Scope)
 	if err != nil {
 		_ = c.Error(err)
 		return
@@ -71,7 +99,12 @@ func (h *Handler) Update(c *gin.Context) {
 		_ = c.Error(apperror.BadRequest("invalid host payload: " + err.Error()))
 		return
 	}
-	item, err := h.service.UpdateHost(c.Request.Context(), uint(id64), identity.User.ID, c.GetString(requestid.ContextKey), req)
+	decision, err := h.permissions.Decide(c.Request.Context(), identity.User.ID, "cmdb:host:write", "environment")
+	if err != nil {
+		_ = c.Error(err)
+		return
+	}
+	item, err := h.service.UpdateHost(c.Request.Context(), uint(id64), identity.User.ID, c.GetString(requestid.ContextKey), req, decision.Scope)
 	if err != nil {
 		_ = c.Error(err)
 		return

@@ -9,21 +9,22 @@ const (
 )
 
 type Host struct {
-	ID         uint       `gorm:"primaryKey" json:"id"`
-	Provider   string     `gorm:"size:32;not null;default:'manual';uniqueIndex:uk_host_external" json:"provider"`
-	Account    string     `gorm:"size:64;not null;default:'';uniqueIndex:uk_host_external" json:"account"`
-	Region     string     `gorm:"size:64;not null;default:'';uniqueIndex:uk_host_external" json:"region"`
-	ExternalID string     `gorm:"size:128;not null;default:'';uniqueIndex:uk_host_external" json:"external_id"`
-	Hostname   string     `gorm:"size:128;not null;index" json:"hostname"`
-	PrivateIP  string     `gorm:"size:64;not null;default:'';index" json:"private_ip"`
-	PublicIP   string     `gorm:"size:64;not null;default:''" json:"public_ip"`
-	OS         string     `gorm:"size:128;not null;default:''" json:"os"`
-	OwnerID    uint       `gorm:"not null;default:0;index" json:"owner_id"`
-	Status     string     `gorm:"size:32;not null;default:'active';index" json:"status"`
-	Version    uint       `gorm:"not null;default:1" json:"version"`
-	LastSeenAt *time.Time `json:"last_seen_at,omitempty"`
-	CreatedAt  time.Time  `json:"created_at"`
-	UpdatedAt  time.Time  `json:"updated_at"`
+	ID          uint       `gorm:"primaryKey" json:"id"`
+	Provider    string     `gorm:"size:32;not null;default:'manual';uniqueIndex:uk_host_external" json:"provider"`
+	Account     string     `gorm:"size:64;not null;default:'';uniqueIndex:uk_host_external" json:"account"`
+	Region      string     `gorm:"size:64;not null;default:'';uniqueIndex:uk_host_external" json:"region"`
+	ExternalID  string     `gorm:"size:128;not null;default:'';uniqueIndex:uk_host_external" json:"external_id"`
+	Hostname    string     `gorm:"size:128;not null;index" json:"hostname"`
+	PrivateIP   string     `gorm:"size:64;not null;default:'';index" json:"private_ip"`
+	PublicIP    string     `gorm:"size:64;not null;default:''" json:"public_ip"`
+	OS          string     `gorm:"size:128;not null;default:''" json:"os"`
+	Environment string     `gorm:"size:32;not null;default:'unassigned';index" json:"environment"`
+	OwnerID     uint       `gorm:"not null;default:0;index" json:"owner_id"`
+	Status      string     `gorm:"size:32;not null;default:'active';index" json:"status"`
+	Version     uint       `gorm:"not null;default:1" json:"version"`
+	LastSeenAt  *time.Time `json:"last_seen_at,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
 }
 
 type AssetChange struct {

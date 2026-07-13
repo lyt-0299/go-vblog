@@ -12,11 +12,12 @@ import (
 )
 
 type CreateHostRequest struct {
-	Hostname  string `json:"hostname" binding:"required,max=128"`
-	PrivateIP string `json:"private_ip" binding:"max=64"`
-	PublicIP  string `json:"public_ip" binding:"max=64"`
-	OS        string `json:"os" binding:"max=128"`
-	OwnerID   uint   `json:"owner_id"`
+	Hostname    string `json:"hostname" binding:"required,max=128"`
+	PrivateIP   string `json:"private_ip" binding:"max=64"`
+	PublicIP    string `json:"public_ip" binding:"max=64"`
+	OS          string `json:"os" binding:"max=128"`
+	Environment string `json:"environment" binding:"required,max=32"`
+	OwnerID     uint   `json:"owner_id"`
 }
 
 type UpdateHostRequest struct {
@@ -43,10 +44,16 @@ type Service struct {
 
 func NewService(repo Repository, log *slog.Logger) *Service { return &Service{repo: repo, log: log} }
 
-func (s *Service) CreateHost(ctx context.Context, req CreateHostRequest) (Host, error) {
-	item := Host{Provider: "manual", Hostname: strings.TrimSpace(req.Hostname), PrivateIP: strings.TrimSpace(req.PrivateIP), PublicIP: strings.TrimSpace(req.PublicIP), OS: strings.TrimSpace(req.OS), OwnerID: req.OwnerID, Status: HostStatusActive}
+func (s *Service) CreateHost(ctx context.Context, req CreateHostRequest, scope []string) (Host, error) {
+	item := Host{Provider: "manual", Hostname: strings.TrimSpace(req.Hostname), PrivateIP: strings.TrimSpace(req.PrivateIP), PublicIP: strings.TrimSpace(req.PublicIP), OS: strings.TrimSpace(req.OS), Environment: strings.ToLower(strings.TrimSpace(req.Environment)), OwnerID: req.OwnerID, Status: HostStatusActive}
 	if item.Hostname == "" {
 		return Host{}, apperror.BadRequest("hostname is required")
+	}
+	if item.Environment == "" {
+		return Host{}, apperror.BadRequest("environment is required")
+	}
+	if !scopeAllows(scope, item.Environment) {
+		return Host{}, apperror.Forbidden("environment is outside data scope")
 	}
 	if err := s.repo.CreateHost(ctx, &item); err != nil {
 		return Host{}, apperror.Internal("create host failed")
@@ -54,7 +61,7 @@ func (s *Service) CreateHost(ctx context.Context, req CreateHostRequest) (Host, 
 	return item, nil
 }
 
-func (s *Service) ListHosts(ctx context.Context, keyword, status string, page, size int) (HostListResponse, error) {
+func (s *Service) ListHosts(ctx context.Context, keyword, status string, page, size int, scope []string) (HostListResponse, error) {
 	if page < 1 {
 		page = 1
 	}
@@ -64,20 +71,24 @@ func (s *Service) ListHosts(ctx context.Context, keyword, status string, page, s
 	if size > 100 {
 		size = 100
 	}
-	items, total, err := s.repo.ListHosts(ctx, HostFilter{Keyword: strings.TrimSpace(keyword), Status: status, Page: page, Size: size})
+	items, total, err := s.repo.ListHosts(ctx, HostFilter{Keyword: strings.TrimSpace(keyword), Status: status, Environments: scope, Page: page, Size: size})
 	if err != nil {
 		return HostListResponse{}, apperror.Internal("list hosts failed")
 	}
 	return HostListResponse{Items: items, Total: total, Page: page, PageSize: size}, nil
 }
 
-func (s *Service) UpdateHost(ctx context.Context, id, operatorID uint, requestID string, req UpdateHostRequest) (Host, error) {
+func (s *Service) UpdateHost(ctx context.Context, id, operatorID uint, requestID string, req UpdateHostRequest, scope []string) (Host, error) {
 	old, err := s.repo.GetHost(ctx, id)
 	if errors.Is(err, ErrHostNotFound) {
 		return Host{}, apperror.NotFound("host not found")
 	}
 	if err != nil {
 		return Host{}, apperror.Internal("load host failed")
+	}
+	// 更新和读取使用同一数据边界。无范围时返回 404，减少调用者枚举其他环境资产。
+	if !scopeAllows(scope, old.Environment) {
+		return Host{}, apperror.NotFound("host not found")
 	}
 	fields := map[string]any{}
 	changes := []AssetChange{}
@@ -117,6 +128,15 @@ func (s *Service) UpdateHost(ctx context.Context, id, operatorID uint, requestID
 		return Host{}, apperror.Internal("update host failed")
 	}
 	return item, nil
+}
+
+func scopeAllows(scope []string, environment string) bool {
+	for _, value := range scope {
+		if value == "*" || value == environment {
+			return true
+		}
+	}
+	return false
 }
 
 type SyncService struct {

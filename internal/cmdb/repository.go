@@ -15,10 +15,11 @@ var (
 )
 
 type HostFilter struct {
-	Keyword string
-	Status  string
-	Page    int
-	Size    int
+	Keyword      string
+	Status       string
+	Environments []string
+	Page         int
+	Size         int
 }
 
 type Repository interface {
@@ -49,7 +50,14 @@ func (r *GormRepository) GetHost(ctx context.Context, id uint) (Host, error) {
 }
 
 func (r *GormRepository) ListHosts(ctx context.Context, filter HostFilter) ([]Host, int64, error) {
+	// 空范围表示看不到任何资产。若直接省略 WHERE，会把“无范围”错误地放大成“全量”。
+	if len(filter.Environments) == 0 {
+		return []Host{}, 0, nil
+	}
 	db := r.db.WithContext(ctx).Model(&Host{})
+	if !(len(filter.Environments) == 1 && filter.Environments[0] == "*") {
+		db = db.Where("environment IN ?", filter.Environments)
+	}
 	if filter.Keyword != "" {
 		like := "%" + filter.Keyword + "%"
 		db = db.Where("hostname LIKE ? OR private_ip LIKE ? OR external_id LIKE ?", like, like, like)
@@ -91,7 +99,7 @@ func (r *GormRepository) UpsertDiscoveredHost(ctx context.Context, item Discover
 	var existing Host
 	err := r.db.WithContext(ctx).Where("provider = ? AND account = ? AND region = ? AND external_id = ?", item.Provider, item.Account, item.Region, item.ExternalID).First(&existing).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		host := Host{Provider: item.Provider, Account: item.Account, Region: item.Region, ExternalID: item.ExternalID, Hostname: item.Hostname, PrivateIP: item.PrivateIP, PublicIP: item.PublicIP, OS: item.OS, Status: HostStatusActive, LastSeenAt: &item.SeenAt}
+		host := Host{Provider: item.Provider, Account: item.Account, Region: item.Region, ExternalID: item.ExternalID, Hostname: item.Hostname, PrivateIP: item.PrivateIP, PublicIP: item.PublicIP, OS: item.OS, Environment: "unassigned", Status: HostStatusActive, LastSeenAt: &item.SeenAt}
 		return true, r.db.WithContext(ctx).Create(&host).Error
 	}
 	if err != nil {

@@ -38,6 +38,7 @@ func (r *Refresher) run(ctx context.Context) {
 			return
 		case <-ticker.C:
 			if err := r.refresh(ctx); err != nil {
+				r.metrics.RefreshErrors.Inc()
 				r.log.Error("refresh business metrics failed", "error", err)
 			}
 		}
@@ -54,6 +55,7 @@ func (r *Refresher) refresh(ctx context.Context) error {
 	r.metrics.RunningJobs.Set(float64(jobs))
 	r.metrics.RunningReleases.Set(float64(releases))
 	r.metrics.AuditDropped.Set(float64(r.dropped()))
+	r.metrics.RefreshSuccess.SetToCurrentTime()
 	return nil
 }
 func (r *Refresher) Destroy(ctx context.Context) error {

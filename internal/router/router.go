@@ -68,7 +68,8 @@ func New(deps Dependencies) *gin.Engine {
 	r.GET("/readyz", func(c *gin.Context) {
 		if deps.Ready != nil {
 			if err := deps.Ready(c); err != nil {
-				c.JSON(503, gin.H{"status": "not_ready", "error": err.Error()})
+				deps.Logger.Error("readiness check failed", "request_id", c.GetString("request_id"), "error", err)
+				c.JSON(503, gin.H{"status": "not_ready", "error": "dependency check failed"})
 				return
 			}
 		}

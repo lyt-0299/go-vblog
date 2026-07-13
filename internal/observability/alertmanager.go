@@ -15,6 +15,8 @@ import (
 	"crypto/sha256"
 )
 
+const maxAlertsPerDelivery = 200
+
 type AlertmanagerPayload struct {
 	Status   string              `json:"status"`
 	Receiver string              `json:"receiver"`
@@ -62,7 +64,12 @@ func (h *AlertmanagerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	provided := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	authorization := r.Header.Get("Authorization")
+	if !strings.HasPrefix(authorization, "Bearer ") {
+		http.Error(w, "invalid alertmanager token", http.StatusUnauthorized)
+		return
+	}
+	provided := strings.TrimPrefix(authorization, "Bearer ")
 	if subtle.ConstantTimeCompare([]byte(provided), []byte(h.token)) != 1 {
 		http.Error(w, "invalid alertmanager token", http.StatusUnauthorized)
 		return
@@ -77,14 +84,31 @@ func (h *AlertmanagerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "invalid alertmanager payload", http.StatusBadRequest)
 		return
 	}
+	if len(payload.Alerts) > maxAlertsPerDelivery {
+		http.Error(w, "too many alerts in one delivery", http.StatusBadRequest)
+		return
+	}
+	events := make([]AlertEvent, 0, len(payload.Alerts))
 	for _, alert := range payload.Alerts {
+		if alert.Status != "firing" && alert.Status != "resolved" {
+			http.Error(w, "invalid alert status", http.StatusBadRequest)
+			return
+		}
 		fingerprint := alert.Fingerprint
 		if fingerprint == "" {
 			fingerprint = stableAlertFingerprint(alert.Labels, alert.StartsAt)
 		}
-		_, err := h.sink.UpsertAlert(r.Context(), AlertEvent{Fingerprint: fingerprint, Status: alert.Status,
+		if len(fingerprint) > 128 {
+			http.Error(w, "invalid alert fingerprint", http.StatusBadRequest)
+			return
+		}
+		events = append(events, AlertEvent{Fingerprint: fingerprint, Status: alert.Status,
 			Receiver: payload.Receiver, Labels: alert.Labels, Annotations: alert.Annotations,
 			StartsAt: alert.StartsAt, EndsAt: alert.EndsAt})
+	}
+	// 先完成整批格式校验，再开始写 Sink，避免后面的坏数据造成半批消费。
+	for _, event := range events {
+		_, err := h.sink.UpsertAlert(r.Context(), event)
 		if err != nil {
 			http.Error(w, "persist alertmanager event failed", http.StatusInternalServerError)
 			return

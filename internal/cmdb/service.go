@@ -45,7 +45,8 @@ type Service struct {
 func NewService(repo Repository, log *slog.Logger) *Service { return &Service{repo: repo, log: log} }
 
 func (s *Service) CreateHost(ctx context.Context, req CreateHostRequest, scope []string) (Host, error) {
-	item := Host{Provider: "manual", Hostname: strings.TrimSpace(req.Hostname), PrivateIP: strings.TrimSpace(req.PrivateIP), PublicIP: strings.TrimSpace(req.PublicIP), OS: strings.TrimSpace(req.OS), Environment: strings.ToLower(strings.TrimSpace(req.Environment)), OwnerID: req.OwnerID, Status: HostStatusActive}
+	hostname := strings.ToLower(strings.TrimSpace(req.Hostname))
+	item := Host{Provider: "manual", ExternalID: hostname, Hostname: hostname, PrivateIP: strings.TrimSpace(req.PrivateIP), PublicIP: strings.TrimSpace(req.PublicIP), OS: strings.TrimSpace(req.OS), Environment: strings.ToLower(strings.TrimSpace(req.Environment)), OwnerID: req.OwnerID, Status: HostStatusActive}
 	if item.Hostname == "" {
 		return Host{}, apperror.BadRequest("hostname is required")
 	}

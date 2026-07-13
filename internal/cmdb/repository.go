@@ -24,6 +24,7 @@ type HostFilter struct {
 
 type Repository interface {
 	CreateHost(context.Context, *Host) error
+	CreateHosts(context.Context, []Host) error
 	GetHost(context.Context, uint) (Host, error)
 	ListHosts(context.Context, HostFilter) ([]Host, int64, error)
 	UpdateHost(context.Context, Host, uint, map[string]any, []AssetChange) (Host, error)
@@ -38,6 +39,16 @@ func NewGormRepository(db *gorm.DB) *GormRepository { return &GormRepository{db:
 
 func (r *GormRepository) CreateHost(ctx context.Context, item *Host) error {
 	return r.db.WithContext(ctx).Create(item).Error
+}
+
+func (r *GormRepository) CreateHosts(ctx context.Context, items []Host) error {
+	if len(items) == 0 {
+		return nil
+	}
+	// 单条批次使用同一事务；任一唯一键/数据库错误都会回滚整批。
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return tx.Create(&items).Error
+	})
 }
 
 func (r *GormRepository) GetHost(ctx context.Context, id uint) (Host, error) {

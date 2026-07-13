@@ -2,7 +2,10 @@ package cmdb
 
 import (
 	"context"
+	"net/http"
+	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -34,8 +37,42 @@ func (h *Handler) RegisterRoutes(router gin.IRouter) {
 	{
 		hosts.GET("", rbac.Require(h.permissions, "cmdb:host:list"), h.List)
 		hosts.POST("", rbac.Require(h.permissions, "cmdb:host:write"), h.Create)
+		hosts.POST("/imports", rbac.Require(h.permissions, "cmdb:host:write"), h.Import)
 		hosts.PATCH("/:id", rbac.Require(h.permissions, "cmdb:host:write"), h.Update)
 	}
+}
+
+func (h *Handler) Import(c *gin.Context) {
+	identity, err := auth.CurrentIdentity(c)
+	if err != nil {
+		_ = c.Error(err)
+		return
+	}
+	decision, err := h.permissions.Decide(c.Request.Context(), identity.User.ID, "cmdb:host:write", "environment")
+	if err != nil {
+		_ = c.Error(err)
+		return
+	}
+
+	// MaxBytesReader 在 multipart 解析前限制整个请求体，避免超大上传占满内存或临时磁盘。
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 5<<20)
+	file, header, err := c.Request.FormFile("file")
+	if err != nil {
+		_ = c.Error(apperror.BadRequest("csv file is required"))
+		return
+	}
+	defer file.Close()
+	if strings.ToLower(filepath.Ext(header.Filename)) != ".csv" {
+		_ = c.Error(apperror.BadRequest("only csv files are supported"))
+		return
+	}
+
+	result, err := h.service.ImportHosts(c.Request.Context(), file, decision.Scope)
+	if err != nil {
+		_ = c.Error(err)
+		return
+	}
+	response.Success(c, result)
 }
 
 func (h *Handler) Create(c *gin.Context) {

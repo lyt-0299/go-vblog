@@ -24,6 +24,7 @@ type fakeSyncRepo struct {
 }
 
 func (f *fakeSyncRepo) CreateHost(context.Context, *Host) error     { return nil }
+func (f *fakeSyncRepo) CreateHosts(context.Context, []Host) error   { return nil }
 func (f *fakeSyncRepo) GetHost(context.Context, uint) (Host, error) { return Host{}, nil }
 func (f *fakeSyncRepo) ListHosts(context.Context, HostFilter) ([]Host, int64, error) {
 	return nil, 0, nil

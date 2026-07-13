@@ -14,12 +14,18 @@ import (
 type scopeRepository struct {
 	filter  HostFilter
 	created *Host
+	batch   []Host
 	host    Host
 }
 
 func (r *scopeRepository) CreateHost(_ context.Context, item *Host) error {
 	copyOfItem := *item
 	r.created = &copyOfItem
+	return nil
+}
+
+func (r *scopeRepository) CreateHosts(_ context.Context, items []Host) error {
+	r.batch = append(r.batch, items...)
 	return nil
 }
 func (r *scopeRepository) GetHost(context.Context, uint) (Host, error) { return r.host, nil }

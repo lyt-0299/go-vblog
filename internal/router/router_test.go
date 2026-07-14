@@ -14,8 +14,72 @@ import (
 
 	"vblog-stage1-book-api/internal/book"
 	"vblog-stage1-book-api/internal/config"
+	"vblog-stage1-book-api/internal/pkg/apperror"
 	"vblog-stage1-book-api/internal/user"
 )
+
+type routeRegistrarFunc func(gin.IRouter)
+
+func (f routeRegistrarFunc) RegisterRoutes(r gin.IRouter) { f(r) }
+
+func TestAuditObservesStatusWrittenByErrorHandler(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	observedStatus := 0
+	auditMiddleware := func(c *gin.Context) {
+		c.Next()
+		// Audit 在 ErrorHandler 之后回栈，应该看到错误中间件写出的最终 400。
+		observedStatus = c.Writer.Status()
+	}
+	r := New(Dependencies{
+		Config: config.Config{App: config.AppConfig{Name: "test", Env: "test"}},
+		Logger: log,
+		Audit:  auditMiddleware,
+		Handlers: []RouteRegistrar{routeRegistrarFunc(func(group gin.IRouter) {
+			group.GET("/fail", func(c *gin.Context) {
+				_ = c.Error(apperror.BadRequest("invalid request"))
+			})
+		})},
+	})
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/fail", nil))
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("expected response status 400, got %d", w.Code)
+	}
+	if observedStatus != http.StatusBadRequest {
+		t.Fatalf("expected audit to observe final status 400, got %d", observedStatus)
+	}
+}
+
+func TestAuditStillRunsAfterRecoveredPanic(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	observedStatus := 0
+	auditMiddleware := func(c *gin.Context) {
+		c.Next()
+		observedStatus = c.Writer.Status()
+	}
+	r := New(Dependencies{
+		Config: config.Config{App: config.AppConfig{Name: "test", Env: "test"}},
+		Logger: log,
+		Audit:  auditMiddleware,
+		Handlers: []RouteRegistrar{routeRegistrarFunc(func(group gin.IRouter) {
+			group.POST("/panic", func(*gin.Context) { panic("boom") })
+		})},
+	})
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/v1/panic", nil))
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("status=%d", w.Code)
+	}
+	if observedStatus != http.StatusInternalServerError {
+		t.Fatalf("audit observed status=%d", observedStatus)
+	}
+}
 
 func TestBookRoutes(t *testing.T) {
 	gin.SetMode(gin.TestMode)

@@ -23,37 +23,35 @@ CREATE TABLE permissions (
   KEY idx_permissions_type (type)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
-CREATE TABLE menus (
-  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-  parent_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
-  name VARCHAR(64) NOT NULL,
-  route_name VARCHAR(64) NOT NULL,
-  icon VARCHAR(64) NOT NULL DEFAULT '',
-  sort INT NOT NULL DEFAULT 0,
-  PRIMARY KEY (id),
-  UNIQUE KEY uk_menus_route_name (route_name),
-  KEY idx_menus_parent_sort (parent_id, sort)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-
 CREATE TABLE user_roles (
   user_id BIGINT UNSIGNED NOT NULL,
   role_id BIGINT UNSIGNED NOT NULL,
+  created_at DATETIME(3) NOT NULL,
   PRIMARY KEY (user_id, role_id),
-  KEY idx_user_roles_role_id (role_id)
+  KEY idx_user_roles_role_id (role_id),
+  CONSTRAINT fk_user_roles_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE RESTRICT,
+  CONSTRAINT fk_user_roles_role FOREIGN KEY (role_id) REFERENCES roles(id) ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE role_permissions (
   role_id BIGINT UNSIGNED NOT NULL,
   permission_id BIGINT UNSIGNED NOT NULL,
+  created_at DATETIME(3) NOT NULL,
   PRIMARY KEY (role_id, permission_id),
-  KEY idx_role_permissions_permission_id (permission_id)
+  KEY idx_role_permissions_permission_id (permission_id),
+  CONSTRAINT fk_role_permissions_role FOREIGN KEY (role_id) REFERENCES roles(id) ON DELETE RESTRICT,
+  CONSTRAINT fk_role_permissions_permission FOREIGN KEY (permission_id) REFERENCES permissions(id) ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
-CREATE TABLE role_menus (
+-- role_scopes 把“能执行动作”和“能看到哪些数据”分开；空范围绝不等于全量。
+CREATE TABLE role_scopes (
   role_id BIGINT UNSIGNED NOT NULL,
-  menu_id BIGINT UNSIGNED NOT NULL,
-  PRIMARY KEY (role_id, menu_id),
-  KEY idx_role_menus_menu_id (menu_id)
+  resource VARCHAR(64) NOT NULL,
+  value VARCHAR(128) NOT NULL,
+  created_at DATETIME(3) NOT NULL,
+  PRIMARY KEY (role_id, resource, value),
+  KEY idx_role_scopes_resource_value (resource, value),
+  CONSTRAINT fk_role_scopes_role FOREIGN KEY (role_id) REFERENCES roles(id) ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- role_scopes 把“能执行动作”和“能看到哪些数据”分开；空范围绝不等于全量。

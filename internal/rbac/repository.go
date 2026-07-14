@@ -17,6 +17,9 @@ var (
 type Repository interface {
 	PermissionCodes(context.Context, uint) ([]string, error)
 	ScopeValues(context.Context, uint, string) ([]string, error)
+	UserExists(context.Context, uint) (bool, error)
+	MissingRoleIDs(context.Context, []uint) ([]uint, error)
+	MissingPermissionIDs(context.Context, []uint) ([]uint, error)
 	ListRoles(context.Context) ([]Role, error)
 	ListPermissions(context.Context) ([]Permission, error)
 	CreateRole(context.Context, *Role, []uint) error
@@ -44,6 +47,21 @@ func (r *GormRepository) ScopeValues(ctx context.Context, userID uint, resource 
 type GormRepository struct{ db *gorm.DB }
 
 func NewGormRepository(db *gorm.DB) *GormRepository { return &GormRepository{db: db} }
+
+func (r *GormRepository) UserExists(ctx context.Context, userID uint) (bool, error) {
+	var count int64
+	// users 属于前置阶段的表；这里只确认 user_roles 的目标 ID 存在，不读取密码等用户数据。
+	err := r.db.WithContext(ctx).Table("users").Where("id = ?", userID).Count(&count).Error
+	return count > 0, err
+}
+
+func (r *GormRepository) MissingRoleIDs(ctx context.Context, roleIDs []uint) ([]uint, error) {
+	return missingModelIDs(r.db.WithContext(ctx), &Role{}, roleIDs)
+}
+
+func (r *GormRepository) MissingPermissionIDs(ctx context.Context, permissionIDs []uint) ([]uint, error) {
+	return missingModelIDs(r.db.WithContext(ctx), &Permission{}, permissionIDs)
+}
 
 func (r *GormRepository) PermissionCodes(ctx context.Context, userID uint) ([]string, error) {
 	var codes []string
@@ -213,4 +231,28 @@ func uniqueIDs(values []uint) []uint {
 		items = append(items, value)
 	}
 	return items
+}
+
+func missingModelIDs(db *gorm.DB, model any, values []uint) ([]uint, error) {
+	values = uniqueIDs(values)
+	if len(values) == 0 {
+		return []uint{}, nil
+	}
+
+	var existing []uint
+	if err := db.Model(model).Where("id IN ?", values).Pluck("id", &existing).Error; err != nil {
+		return nil, err
+	}
+	existingSet := make(map[uint]struct{}, len(existing))
+	for _, id := range existing {
+		existingSet[id] = struct{}{}
+	}
+
+	missing := make([]uint, 0)
+	for _, id := range values {
+		if _, ok := existingSet[id]; !ok {
+			missing = append(missing, id)
+		}
+	}
+	return missing, nil
 }

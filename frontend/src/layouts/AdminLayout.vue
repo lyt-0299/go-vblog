@@ -15,7 +15,7 @@ import {
   Space as ASpace,
 } from '@arco-design/web-vue'
 import { getProfile, logout } from '../services/authService.js'
-import { loadAccess } from '../stores/access.js'
+import { loadAccess, resetAccess } from '../stores/access.js'
 import { useUIStore } from '../stores/ui'
 
 const route = useRoute()
@@ -39,6 +39,8 @@ async function handleLogout() {
   } catch {
     Message.warning('服务端退出失败，本地会话已清理')
   } finally {
+    // Token 与权限事实必须一起清理，避免同一标签切换账号时短暂沿用旧权限。
+    resetAccess()
     loggingOut.value = false
     await router.replace('/login')
   }

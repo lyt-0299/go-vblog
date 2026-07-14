@@ -4,15 +4,15 @@ type CreateRoleRequest struct {
 	Code          string `json:"code" binding:"required,min=2,max=64"`
 	Name          string `json:"name" binding:"required,min=2,max=64"`
 	Description   string `json:"description" binding:"max=255"`
-	PermissionIDs []uint `json:"permission_ids"`
+	PermissionIDs []uint `json:"permission_ids" binding:"max=100"`
 }
 
 type ReplaceRolePermissionsRequest struct {
-	PermissionIDs []uint `json:"permission_ids" binding:"required"`
+	PermissionIDs []uint `json:"permission_ids" binding:"required,max=100"`
 }
 
 type ReplaceUserRolesRequest struct {
-	RoleIDs []uint `json:"role_ids" binding:"required"`
+	RoleIDs []uint `json:"role_ids" binding:"required,max=100"`
 }
 
 type ReplaceRoleScopesRequest struct {

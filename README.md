@@ -1,94 +1,86 @@
-# Vblog Stage 2 Project Design
+# Vblog stage13 管理面
 
-这是第二阶段配套代码：在第一阶段 Book API 上补充启动配置校验、数据库连接池释放和可重复的容器交付。业务接口保持不变，重点练习项目设计与运行边界。
+Vblog 是 Go 运维开发课程的管理面。stage13 在 stage12 的 RBAC、CMDB 和中心审计之上增加异步任务入口；任务事实和 Worker 始终由独立的 `go-pipeline` 执行控制面负责。
 
-## 容器运行
+## stage13 职责
 
-```bash
-docker compose up --build
-curl http://127.0.0.1:8081/healthz
+- 校验用户 Token，并在后端执行 `job:read` / `job:submit` 权限检查；
+- 从认证 Context 取得可信用户 ID，调用 go-pipeline 时不转发浏览器自报身份；
+- 透传 `X-Request-ID`，把页面错误、Vblog 审计和 pipeline 日志关联起来；
+- 通过类型化客户端调用 `POST/GET /api/v1/jobs`，限制 16 KiB 入站提交体和 1 MiB 下游响应体，并区分远端状态、网络失败、读取响应体超时与取消；
+- 提供任务列表、节点快照提交和详情轮询页面；
+- 继续保存中心审计，且不在本仓库创建 Job 表、启动 Worker 或复制 Redis Lease。
+
+go-pipeline 当前支持的安全任务种类只有 `node.snapshot`，状态流为：
+
+```text
+queued -> running -> succeeded
+                  -> failed
 ```
 
-Compose 内的 API 使用服务名 `mysql:3306` 连接数据库。容器里的 `127.0.0.1` 只代表容器自己，不能用它访问 MySQL 容器。
+## 配置
 
-第六阶段镜像执行的是 Cobra 命令 `vblog server start`。构建时可以注入版本证据：
-
-```bash
-docker build \
-  --build-arg VERSION=v0.6.0 \
-  --build-arg COMMIT="$(git rev-parse --short HEAD)" \
-  --build-arg BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-  -t vblog:stage06 .
-```
-
-## 运行
-
-先准备 MySQL 数据库。可以直接执行项目里的初始化脚本：
-
-```bash
-mysql -uroot -p < scripts/mysql/init.sql
-```
-
-脚本内容等价于下面这些 SQL：
-
-```sql
-CREATE DATABASE IF NOT EXISTS vblog_stage1_book_api
-  DEFAULT CHARACTER SET utf8mb4
-  DEFAULT COLLATE utf8mb4_unicode_ci;
-
-CREATE USER IF NOT EXISTS 'book_api'@'%' IDENTIFIED BY 'book_api_123456';
-CREATE USER IF NOT EXISTS 'book_api'@'127.0.0.1' IDENTIFIED BY 'book_api_123456';
-CREATE USER IF NOT EXISTS 'book_api'@'localhost' IDENTIFIED BY 'book_api_123456';
-GRANT ALL PRIVILEGES ON vblog_stage1_book_api.* TO 'book_api'@'%';
-GRANT ALL PRIVILEGES ON vblog_stage1_book_api.* TO 'book_api'@'127.0.0.1';
-GRANT ALL PRIVILEGES ON vblog_stage1_book_api.* TO 'book_api'@'localhost';
-FLUSH PRIVILEGES;
-```
-
-确认 `configs/config.json` 里的 DSN 与虚拟机 Kubernetes 集群里 MySQL 的 NodePort 一致：
+默认配置文件是 `configs/config.json`。除 MySQL 外，stage13 新增：
 
 ```json
-"dsn": "book_api:book_api_123456@tcp(10.168.1.101:30306)/vblog_stage1_book_api?charset=utf8mb4&parseTime=True&loc=Local"
+{
+  "pipeline": {
+    "base_url": "http://127.0.0.1:8090",
+    "timeout": "5s"
+  }
+}
 ```
 
-也可以用环境变量覆盖：
+环境变量覆盖：
 
 ```bash
-export BOOK_API_DB_DSN='book_api:book_api_123456@tcp(10.168.1.101:30306)/vblog_stage1_book_api?charset=utf8mb4&parseTime=True&loc=Local'
+export BOOK_API_DB_DSN='book_api:book_api_123456@tcp(127.0.0.1:3306)/vblog_stage1_book_api?charset=utf8mb4&parseTime=True&loc=Local'
+export BOOK_API_PIPELINE_BASE_URL='http://127.0.0.1:8090'
+export BOOK_API_PIPELINE_TIMEOUT='5s'
 ```
 
-启动项目：
+容器内的 `127.0.0.1` 只表示当前容器；若两个服务在同一 Compose 网络，应把地址改成类似 `http://go-pipeline:8090`。
+
+## 运行与验证
+
+先启动 go-pipeline stage13，再运行 Vblog：
 
 ```bash
-go mod tidy
-go run ./cmd/server -config configs/config.json
+go run ./cmd/vblog server migrate --config configs/config.json
+go run ./cmd/vblog server start --config configs/config.json
 ```
 
-## 接口
+后端检查：
 
 ```bash
-curl http://127.0.0.1:8081/healthz
-curl http://127.0.0.1:8081/api/v1/books
+go test ./...
+go test -race ./...
+go vet ./...
 ```
 
-创建书籍：
+前端检查：
 
 ```bash
-curl -X POST http://127.0.0.1:8081/api/v1/books \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "title": "Go Web Project",
-    "author": "nanchu",
-    "isbn": "978-7-0000-0001-1",
-    "price_cent": 9900,
-    "stock": 10
-  }'
+cd frontend
+npm ci
+npm test
+npm run build
 ```
 
-更新库存：
+登录后打开 `/admin/jobs`。提交表单只接受 go-pipeline 已登记的节点 ID；提交成功得到 `202 Accepted` 并跳转到 `/admin/jobs/:id`。详情页只在 `queued` / `running` 时轮询，终态或页面卸载后停止。
 
-```bash
-curl -X PATCH http://127.0.0.1:8081/api/v1/books/1 \
-  -H 'Content-Type: application/json' \
-  -d '{"stock": 20}'
-```
+## 跨服务合同
+
+Vblog 对浏览器提供：
+
+| 方法 | 路径 | 权限 |
+|---|---|---|
+| `POST` | `/api/v1/jobs` | `job:submit` |
+| `GET` | `/api/v1/jobs` | `job:read` |
+| `GET` | `/api/v1/jobs/:id` | `job:read` |
+
+Vblog 再调用 go-pipeline 的同名接口，并添加由服务端认证结果生成的 `X-User-ID`。当前 Header 身份是课程开发期替身；生产系统需要服务身份、签名用户声明或可信内部 Token。
+
+go-pipeline 的课堂 SQLite 只预置用户 `1`、`2`，本地联调因此假设两端用户编号一致。下游再次返回 401/403 会被 Vblog 视为身份/RBAC 合同漂移并转换为 502，而不是误导成普通用户权限不足；目标或详情超出环境范围仍统一表现为 404。任务失败响应只显示稳定 `error_code` 和安全文案，原始依赖错误与 panic stack 只保留在 pipeline 日志。
+
+stage13 暂无任务取消、增量日志、重试和服务端幂等键。前端禁用重复提交只能改善体验，不能提供 exactly-once 保证；这些能力会在后续 Run/RunStep 与协调阶段建立完整协议。

@@ -1,16 +1,22 @@
 import { http, unwrap } from './http.js'
 
-export async function getRun(id, signal) {
-  return unwrap(await http.get(`/jobs/runs/${id}`, { signal }))
+let listController
+
+export async function listJobs(params = {}) {
+  listController?.abort()
+  listController = new AbortController()
+  return unwrap(await http.get('/jobs', { params, signal: listController.signal }))
 }
 
-export async function getRunLogs(id, afterSeq = 0, signal) {
-  return unwrap(await http.get(`/jobs/runs/${id}/logs`, {
-    params: { after_seq: afterSeq },
-    signal,
-  }))
+export function cancelJobList() {
+  listController?.abort()
+  listController = undefined
 }
 
-export async function cancelRun(id) {
-  return unwrap(await http.post(`/jobs/runs/${id}/cancel`))
+export async function getJob(id, signal) {
+  return unwrap(await http.get(`/jobs/${id}`, { signal }))
+}
+
+export async function submitJob(input) {
+  return unwrap(await http.post('/jobs', input))
 }

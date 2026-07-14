@@ -6,14 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/netip"
 	"strconv"
 	"strings"
 
 	"vblog-stage1-book-api/internal/pkg/apperror"
 )
 
-const MaxImportRows = 500
+const (
+	MaxImportRows  = 500
+	MaxImportBytes = 5 << 20
+)
 
 var hostCSVHeader = []string{"hostname", "private_ip", "public_ip", "os", "environment", "owner_id"}
 
@@ -100,28 +102,31 @@ func matchesHostCSVHeader(header []string) bool {
 
 func parseHostCSVRecord(rowNumber int, record []string) (importHostRow, []ImportRowError) {
 	row := importHostRow{
-		row: rowNumber, hostname: strings.ToLower(strings.TrimSpace(record[0])),
+		row:       rowNumber,
 		privateIP: strings.TrimSpace(record[1]), publicIP: strings.TrimSpace(record[2]),
-		os: strings.TrimSpace(record[3]), environment: strings.ToLower(strings.TrimSpace(record[4])),
+		os: strings.TrimSpace(record[3]),
 	}
 	errs := make([]ImportRowError, 0)
-	if row.hostname == "" {
-		errs = append(errs, ImportRowError{Row: rowNumber, Field: "hostname", Message: "hostname is required"})
+	var err error
+	row.hostname, err = normalizeHostname(record[0])
+	if err != nil {
+		errs = append(errs, ImportRowError{Row: rowNumber, Field: "hostname", Message: err.Error()})
 	}
-	for field, value := range map[string]string{"private_ip": row.privateIP, "public_ip": row.publicIP} {
-		if value != "" {
-			address, err := netip.ParseAddr(value)
-			if err != nil {
-				errs = append(errs, ImportRowError{Row: rowNumber, Field: field, Message: "invalid IP address"})
-			} else if field == "private_ip" {
-				row.privateIP = address.String()
-			} else {
-				row.publicIP = address.String()
-			}
-		}
+	row.privateIP, err = normalizeIPAddress(row.privateIP)
+	if err != nil {
+		errs = append(errs, ImportRowError{Row: rowNumber, Field: "private_ip", Message: err.Error()})
 	}
-	if row.environment == "" {
-		errs = append(errs, ImportRowError{Row: rowNumber, Field: "environment", Message: "environment is required"})
+	row.publicIP, err = normalizeIPAddress(row.publicIP)
+	if err != nil {
+		errs = append(errs, ImportRowError{Row: rowNumber, Field: "public_ip", Message: err.Error()})
+	}
+	row.environment, err = normalizeEnvironment(record[4])
+	if err != nil {
+		errs = append(errs, ImportRowError{Row: rowNumber, Field: "environment", Message: err.Error()})
+	}
+	row.os, err = normalizeOS(row.os)
+	if err != nil {
+		errs = append(errs, ImportRowError{Row: rowNumber, Field: "os", Message: err.Error()})
 	}
 	if strings.TrimSpace(record[5]) != "" {
 		value, err := strconv.ParseUint(strings.TrimSpace(record[5]), 10, 64)
@@ -135,11 +140,16 @@ func parseHostCSVRecord(rowNumber int, record []string) (importHostRow, []Import
 }
 
 func (s *Service) ImportHosts(ctx context.Context, reader io.Reader, scope []string) (ImportResult, error) {
-	rows, rowErrors, err := ParseHostCSV(io.LimitReader(reader, 5<<20))
+	// 多读一个字节，才能区分“刚好到上限”和“输入被 LimitReader 静默截断”。
+	limited := &io.LimitedReader{R: reader, N: MaxImportBytes + 1}
+	rows, rowErrors, err := ParseHostCSV(limited)
 	if err != nil {
 		return ImportResult{}, err
 	}
-	result := ImportResult{Total: len(rows) + len(rowErrors), Errors: rowErrors}
+	if limited.N == 0 {
+		return ImportResult{}, apperror.BadRequest("csv file exceeds 5 MiB")
+	}
+	result := ImportResult{Total: countImportRows(rows, rowErrors), Errors: rowErrors}
 	for _, row := range rows {
 		if err := ctx.Err(); err != nil {
 			return ImportResult{}, err
@@ -163,8 +173,23 @@ func (s *Service) ImportHosts(ctx context.Context, reader io.Reader, scope []str
 		})
 	}
 	if err := s.repo.CreateHosts(ctx, items); err != nil {
+		if errors.Is(err, ErrHostAlreadyExists) {
+			return ImportResult{}, apperror.Conflict("one or more hosts already exist")
+		}
+		s.logRepositoryError(ctx, "import CMDB hosts failed", err, "rows", len(items))
 		return ImportResult{}, apperror.Internal("import hosts failed")
 	}
 	result.Created = len(items)
 	return result, nil
+}
+
+func countImportRows(rows []importHostRow, rowErrors []ImportRowError) int {
+	seen := make(map[int]struct{}, len(rows)+len(rowErrors))
+	for _, row := range rows {
+		seen[row.row] = struct{}{}
+	}
+	for _, rowError := range rowErrors {
+		seen[rowError.Row] = struct{}{}
+	}
+	return len(seen)
 }

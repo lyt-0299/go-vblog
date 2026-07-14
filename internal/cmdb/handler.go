@@ -55,7 +55,7 @@ func (h *Handler) Import(c *gin.Context) {
 	}
 
 	// MaxBytesReader 在 multipart 解析前限制整个请求体，避免超大上传占满内存或临时磁盘。
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 5<<20)
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, MaxImportBytes)
 	file, header, err := c.Request.FormFile("file")
 	if err != nil {
 		_ = c.Error(apperror.BadRequest("csv file is required"))
@@ -105,8 +105,16 @@ func (h *Handler) List(c *gin.Context) {
 		_ = c.Error(err)
 		return
 	}
-	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	size, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))
+	page, err := parsePositiveQuery(c.Query("page"), 1, 0)
+	if err != nil {
+		_ = c.Error(apperror.BadRequest("page must be a positive integer"))
+		return
+	}
+	size, err := parsePositiveQuery(c.Query("page_size"), 20, 100)
+	if err != nil {
+		_ = c.Error(apperror.BadRequest("page_size must be an integer between 1 and 100"))
+		return
+	}
 	decision, err := h.permissions.Decide(c.Request.Context(), identity.User.ID, "cmdb:host:list", "environment")
 	if err != nil {
 		_ = c.Error(err)
@@ -147,4 +155,15 @@ func (h *Handler) Update(c *gin.Context) {
 		return
 	}
 	response.Success(c, item)
+}
+
+func parsePositiveQuery(raw string, defaultValue, maximum int) (int, error) {
+	if strings.TrimSpace(raw) == "" {
+		return defaultValue, nil
+	}
+	value, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || value < 1 || maximum > 0 && value > maximum {
+		return 0, apperror.BadRequest("invalid positive integer")
+	}
+	return value, nil
 }

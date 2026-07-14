@@ -53,13 +53,3 @@ CREATE TABLE role_scopes (
   KEY idx_role_scopes_resource_value (resource, value),
   CONSTRAINT fk_role_scopes_role FOREIGN KEY (role_id) REFERENCES roles(id) ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-
--- role_scopes 把“能执行动作”和“能看到哪些数据”分开；空范围绝不等于全量。
-CREATE TABLE role_scopes (
-  role_id BIGINT UNSIGNED NOT NULL,
-  resource VARCHAR(64) NOT NULL,
-  value VARCHAR(128) NOT NULL,
-  created_at DATETIME(3) NOT NULL,
-  PRIMARY KEY (role_id, resource, value),
-  KEY idx_role_scopes_resource_value (resource, value)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

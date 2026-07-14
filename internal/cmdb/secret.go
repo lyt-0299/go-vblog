@@ -54,6 +54,9 @@ func (k *Keyring) Decrypt(ciphertext, nonce []byte, keyVersion string) ([]byte, 
 	if err != nil {
 		return nil, err
 	}
+	if len(nonce) != aead.NonceSize() {
+		return nil, fmt.Errorf("decrypt credential: invalid nonce length")
+	}
 	plaintext, err := aead.Open(nil, nonce, ciphertext, []byte(keyVersion))
 	if err != nil {
 		return nil, fmt.Errorf("decrypt credential: %w", err)

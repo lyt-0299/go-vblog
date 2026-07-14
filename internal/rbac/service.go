@@ -25,11 +25,14 @@ type Service struct {
 	log  *slog.Logger
 }
 
+var _ PermissionChecker = (*Service)(nil)
+
 func NewService(repo Repository, log *slog.Logger) *Service { return &Service{repo: repo, log: log} }
 
 func (s *Service) PermissionCodes(ctx context.Context, userID uint) ([]string, error) {
 	codes, err := s.repo.PermissionCodes(ctx, userID)
 	if err != nil {
+		s.log.Error("load permissions failed", "user_id", userID, "error", err)
 		return nil, apperror.Internal("load permissions failed")
 	}
 	sort.Strings(codes)
@@ -41,12 +44,7 @@ func (s *Service) HasPermission(ctx context.Context, userID uint, required strin
 	if err != nil {
 		return false, err
 	}
-	for _, code := range codes {
-		if code == required || code == "*" {
-			return true, nil
-		}
-	}
-	return false, nil
+	return NewPermissionSet(codes).Has(strings.TrimSpace(required)), nil
 }
 
 func (s *Service) Decide(ctx context.Context, userID uint, permission, resource string) (DecisionResponse, error) {
@@ -73,11 +71,13 @@ func (s *Service) Decide(ctx context.Context, userID uint, permission, resource 
 	// [接口方法] ScopeValues 由 GormRepository 联表查询；依赖故障不能伪装成空范围。
 	values, err := s.repo.ScopeValues(ctx, userID, resource)
 	if err != nil {
+		s.log.Error("load data scope failed", "user_id", userID, "resource", resource, "error", err)
 		return DecisionResponse{}, apperror.Internal("load data scope failed")
 	}
 	// Repository 正常会 Distinct；Service 再规范化一次，使 fake/远程实现也遵守稳定响应合同。
 	normalized, err := normalizeScopeValues(values)
 	if err != nil {
+		s.log.Error("stored data scope is invalid", "user_id", userID, "resource", resource, "error", err)
 		return DecisionResponse{}, apperror.Internal("stored data scope is invalid")
 	}
 	decision.Scope = normalized

@@ -3,10 +3,10 @@ package middleware
 import (
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/google/go-cmp/cmp"
 )
 
 func makePermission(required string, trace *[]string) gin.HandlerFunc {
@@ -30,14 +30,14 @@ func TestPermissionClosureExecutionTime(t *testing.T) {
 	})
 
 	// 注册完成但尚未发请求：只有工厂函数运行过。
-	if diff := cmp.Diff([]string{"factory:cmdb:host:list"}, trace); diff != "" {
-		t.Fatalf("before request (-want +got):\n%s", diff)
+	if want := []string{"factory:cmdb:host:list"}; !slices.Equal(trace, want) {
+		t.Fatalf("before request trace=%v want=%v", trace, want)
 	}
 	request := httptest.NewRequest(http.MethodGet, "/assets", nil)
 	response := httptest.NewRecorder()
 	engine.ServeHTTP(response, request)
 	want := []string{"factory:cmdb:host:list", "request:cmdb:host:list", "handler"}
-	if diff := cmp.Diff(want, trace); diff != "" {
-		t.Fatalf("trace (-want +got):\n%s", diff)
+	if !slices.Equal(trace, want) {
+		t.Fatalf("trace=%v want=%v", trace, want)
 	}
 }

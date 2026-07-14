@@ -1,7 +1,9 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { getAccessToken } from '../services/http.js'
+import { accessState, can, loadAccess } from '../stores/access.js'
 
 const router = createRouter({
+  // history 使用浏览器 History API；生产静态服务器必须配置 SPA fallback。
   history: createWebHistory(),
   routes: [
     { path: '/', redirect: '/admin/blogs' },
@@ -16,19 +18,46 @@ const router = createRouter({
         { path: 'blogs/new', name: 'blog-create', component: () => import('../views/BlogEditView.vue'), meta: { title: '新建文章' } },
         { path: 'blogs/:id/edit', name: 'blog-edit', component: () => import('../views/BlogEditView.vue'), meta: { title: '编辑文章' } },
         { path: 'users', name: 'users', component: () => import('../views/UserListView.vue'), meta: { title: '用户管理' } },
-        { path: 'roles', name: 'roles', component: () => import('../views/RoleListView.vue'), meta: { title: '角色管理' } },
+        {
+          path: 'roles',
+          name: 'roles',
+          component: () => import('../views/RoleListView.vue'),
+          meta: { title: '角色管理', permission: 'rbac:role:list' },
+        },
+        {
+          path: 'forbidden',
+          name: 'forbidden',
+          component: () => import('../views/AccessStatusView.vue'),
+          meta: { title: '无权限' },
+        },
+        {
+          path: 'access-error',
+          name: 'access-error',
+          component: () => import('../views/AccessStatusView.vue'),
+          meta: { title: '权限加载失败' },
+        },
       ],
     },
     { path: '/:pathMatch(.*)*', redirect: '/admin/blogs' },
   ],
 })
 
-router.beforeEach((to) => {
+router.beforeEach(async (to) => {
   const authenticated = Boolean(getAccessToken())
-  if (to.matched.some((record) => record.meta.requiresAuth) && !authenticated) {
+  const requiresAuth = to.matched.some((record) => record.meta.requiresAuth)
+  if (requiresAuth && !authenticated) {
     return { name: 'login', query: { redirect: to.fullPath } }
   }
   if (to.meta.guestOnly && authenticated) return { name: 'blogs' }
+
+  if (requiresAuth && accessState.status === 'idle') await loadAccess()
+
+  const required = to.matched.map((record) => record.meta.permission).find(Boolean)
+  if (!required) return
+  if (accessState.status === 'failed') {
+    return { name: 'access-error', query: { redirect: to.fullPath } }
+  }
+  if (!can(required)) return { name: 'forbidden' }
 })
 
 export default router

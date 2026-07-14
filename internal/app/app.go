@@ -22,6 +22,7 @@ import (
 	"vblog-stage1-book-api/internal/pipeline"
 	"vblog-stage1-book-api/internal/pkg/logger"
 	"vblog-stage1-book-api/internal/rbac"
+	"vblog-stage1-book-api/internal/release"
 	"vblog-stage1-book-api/internal/router"
 	"vblog-stage1-book-api/internal/store"
 	"vblog-stage1-book-api/internal/user"
@@ -125,6 +126,11 @@ func (a *App) registerDependencies() error {
 	if err := a.container.Register(ioc.NamespaceDefault, "pipeline.client", pipelineClient); err != nil {
 		return err
 	}
+	releaseRepo := release.NewGormRepository(a.db)
+	releaseService := release.NewService(releaseRepo, pipelineClient, rbacService, a.log)
+	if err := a.container.Register(ioc.NamespaceDefault, "release.service", releaseService); err != nil {
+		return err
+	}
 	bookHandler := book.NewHandler(bookService)
 	userHandler := user.NewHandler(userService)
 	authRequired := middleware.Auth(authService)
@@ -135,6 +141,7 @@ func (a *App) registerDependencies() error {
 	auditHandler := audit.NewHandler(auditRepo, authRequired, rbacService, a.log)
 	pipelineHandler := pipeline.NewHandler(pipelineClient, authRequired, rbacService, a.log)
 	kubeHandler := pipeline.NewKubeHandler(pipelineClient, authRequired, rbacService, a.log)
+	releaseHandler := release.NewHandler(releaseService, authRequired, rbacService)
 	for _, item := range []struct {
 		name    string
 		handler any
@@ -148,13 +155,14 @@ func (a *App) registerDependencies() error {
 		{name: "audit", handler: auditHandler},
 		{name: "kube", handler: kubeHandler},
 		{name: "pipeline", handler: pipelineHandler},
+		{name: "release", handler: releaseHandler},
 	} {
 		if err := a.container.Register(ioc.NamespaceController, item.name, item.handler); err != nil {
 			return err
 		}
 	}
 
-	handlers, err := a.routeRegistrars("book", "user", "auth", "blog", "rbac", "cmdb", "audit", "pipeline", "kube")
+	handlers, err := a.routeRegistrars("book", "user", "auth", "blog", "rbac", "cmdb", "audit", "pipeline", "kube", "release")
 	if err != nil {
 		return err
 	}
@@ -209,6 +217,8 @@ func (a *App) Migrate(ctx context.Context) error {
 		&cmdb.Credential{},
 		&audit.Event{},
 		&audit.Outbox{},
+		&release.Release{},
+		&release.Approval{},
 	); err != nil {
 		return fmt.Errorf("auto migrate: %w", err)
 	}

@@ -22,6 +22,7 @@ const (
 	PermissionK8sDeploymentScale = "k8s:deployment:scale"
 	PermissionK8sSecretGet       = "k8s:secret:get"
 
+	PermissionReleaseRead    = "release:read"
 	PermissionReleaseApply   = "release:apply"
 	PermissionReleaseApprove = "release:approve"
 )
@@ -47,6 +48,7 @@ func DefaultPermissions() []Permission {
 		{Code: PermissionK8sDeploymentPatch, Name: "修改 Kubernetes Deployment"},
 		{Code: PermissionK8sDeploymentScale, Name: "扩缩容 Kubernetes Deployment"},
 		{Code: PermissionK8sSecretGet, Name: "读取 Kubernetes Secret"},
+		{Code: PermissionReleaseRead, Name: "查看发布"},
 		{Code: PermissionReleaseApply, Name: "申请发布"},
 		{Code: PermissionReleaseApprove, Name: "审批发布"},
 	}

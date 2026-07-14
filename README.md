@@ -1,17 +1,17 @@
-# Vblog stage14 管理面
+# Vblog stage15 管理面
 
-Vblog 是 Go 运维开发课程的管理面。stage14 在 stage13 的任务入口之上增加 Kubernetes Deployment 页面，但 client-go 和集群凭据只属于 `go-pipeline` 执行控制面。
+Vblog 是 Go 运维开发课程的管理面。stage15 在已有任务与 Kubernetes 入口之上增加发布申请和审批；真正的 Run、RunStep、Deployment 更新和 rollout 观察仍属于 `go-pipeline` 执行控制面。
 
-## stage14 职责
+## stage15 职责
 
-- 校验用户 Token，并在 Vblog 入口执行 `k8s:deployment:list` / `k8s:deployment:patch` 权限检查；
-- 从认证 Context 取得可信用户 ID 和 `request_id`，通过既有类型化客户端调用 go-pipeline；
-- 提供 Namespace、label selector、limit 与不透明 continue token 的 Deployment 列表代理；
-- 只允许提交“目标容器 + 新镜像”，不接受浏览器上传完整 Deployment；
-- 在 Vblog 和 pipeline 两端限制 16 KiB 更新体，在客户端限制 1 MiB 下游响应体；
-- 页面取消过期列表请求，阻止旧响应覆盖新筛选，并展示安全错误与 `request_id`；
-- 更新成功后显示 generation / resourceVersion，并明确“API 已接受”不等于 rollout 完成；
-- 继续保存中心审计，不在本仓库保存 kubeconfig、创建 Kubernetes Model 或构造 Clientset。
+- 持久化 `Release` 和独立 `Approval`，用状态机和数据库 CAS 防止并发审批覆盖；
+- 以 `release:read`、`release:apply`、`release:approve` 配合环境数据范围控制列表、申请和审批；
+- 禁止申请人审批自己的发布，并要求镜像使用不可变的 `@sha256:` digest；
+- 审批提交后用 `vblog-release:<release_id>` 作为稳定幂等键创建 pipeline Run；
+- 下游超时或连接中断时让 Release 保持 `approved`，允许用同一发布记录安全重试派发；
+- 只保存 `pipeline_run_id`，通过类型化 HTTP DTO 查询 Run/RunStep，不共享 GORM Model；
+- 页面取消过期列表/详情请求，终态停止轮询，并展示安全错误和 `request_id`；
+- 继续保留 stage14 Kubernetes 页面；Vblog 不持有 kubeconfig，也不直接导入 client-go。
 
 ## 配置
 
@@ -38,7 +38,7 @@ export BOOK_API_PIPELINE_TIMEOUT='5s'
 
 ## 运行与验证
 
-先按 go-pipeline stage14 README 配置并启动执行控制面，再运行 Vblog：
+先按 go-pipeline stage15 README 配置并启动执行控制面与 Worker，再运行 Vblog：
 
 ```bash
 go run ./cmd/vblog server migrate --config configs/config.json
@@ -62,7 +62,7 @@ npm test
 npm run build
 ```
 
-登录后打开 `/admin/kubernetes/deployments`。没有 `k8s:deployment:list` 时路由和后端都拒绝访问；只有 `k8s:deployment:patch` 时才显示镜像更新入口。
+登录后打开 `/admin/releases`。`release:read` 控制路由和列表，`release:apply` 控制申请表单，`release:approve` 控制审批按钮；环境数据范围还会在 Service 层再次约束记录可见性和目标环境。
 
 ## 跨服务合同
 
@@ -70,11 +70,13 @@ Vblog 对浏览器提供：
 
 | 方法 | 路径 | 权限 |
 |---|---|---|
-| `GET` | `/api/v1/kube/namespaces/:namespace/deployments` | `k8s:deployment:list` |
-| `PATCH` | `/api/v1/kube/namespaces/:namespace/deployments/:name/image` | `k8s:deployment:patch` |
+| `GET` | `/api/v1/releases` | `release:read` |
+| `GET` | `/api/v1/releases/:id` | `release:read` |
+| `POST` | `/api/v1/releases` | `release:apply` |
+| `POST` | `/api/v1/releases/:id/decision` | `release:approve` |
 
-Vblog 调用 go-pipeline 的同名接口，并添加由服务端认证结果生成的 `X-User-ID`。当前 Header 身份是课堂替身；下游 401/403 会被视为身份或 RBAC 合同漂移并转换为 502。Kubernetes API 自身的 401/403、TLS 和网络细节也不会透传页面。
+批准时 Vblog 调用 go-pipeline 的 `POST /api/v1/release-runs`；详情查询调用 `GET /api/v1/pipeline-runs/:id`。客户端添加由服务端认证结果生成的 `X-User-ID` 和当前 `X-Request-ID`，限制响应体，并把超时、不可用、坏响应和下游业务错误分开处理。
 
-两仓库分别定义 JSON DTO，不共享 GORM Model 或 client-go 类型。列表返回的 `continue` 必须原样回传，`resource_version` 用于观察和排障，不是数据库页码。镜像写入超时属于“结果未知”；确认是否生效应重新读取当前 Deployment，而不是直接宣称失败或盲目重复写入。
+审批事实与执行事实分开保存：Release 的 `submitted` 只表示 Run 已绑定，不表示发布成功；真正结果看 Run 和 RunStep。数据库事务不能包住远程 HTTP 调用，因此 stage15 使用“本地批准已提交 + 稳定外部键重放 + CAS 绑定”的可重试协议。
 
-stage14 只实现单个已配置集群的同步 Runner。多集群凭据工厂、Informer 缓存、持久化 RunStep 和 rollout 观察分别在后续阶段按真实需要演进。
+stage15 不实现 DAG、Webhook、自动回滚或 Vblog 本地 Worker。取消、租约和更完整的恢复协议在后续阶段按真实并发需求演进。

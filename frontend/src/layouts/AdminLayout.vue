@@ -70,6 +70,7 @@ onMounted(async () => {
         <a-menu-item v-if="can('rbac:role:list')" key="roles">角色管理</a-menu-item>
         <a-menu-item v-if="can('audit:event:list')" key="audit-events">审计中心</a-menu-item>
         <a-menu-item v-if="can('job:read')" key="jobs">任务中心</a-menu-item>
+        <a-menu-item v-if="can('release:read')" key="releases">发布中心</a-menu-item>
         <a-menu-item v-if="can('k8s:deployment:list')" key="kubernetes-deployments">Kubernetes</a-menu-item>
       </a-menu>
     </a-layout-sider>

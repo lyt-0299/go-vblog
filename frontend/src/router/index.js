@@ -49,6 +49,12 @@ const router = createRouter({
           meta: { title: '任务详情', permission: 'job:read' },
         },
         {
+          path: 'releases',
+          name: 'releases',
+          component: () => import('../views/releases/ReleasesView.vue'),
+          meta: { title: '发布中心', permission: 'release:read' },
+        },
+        {
           path: 'kubernetes/deployments',
           name: 'kubernetes-deployments',
           component: () => import('../views/kube/KubernetesDeploymentsView.vue'),

@@ -11,6 +11,7 @@ func TestConfigValidate(t *testing.T) {
 		{name: "valid", change: func(*Config) {}},
 		{name: "unknown environment", change: func(c *Config) { c.App.Env = "production" }, wantErr: true},
 		{name: "bad timeout", change: func(c *Config) { c.HTTP.ReadTimeout = "soon" }, wantErr: true},
+		{name: "bad trusted proxy", change: func(c *Config) { c.HTTP.TrustedProxyCIDRs = []string{"not-a-cidr"} }, wantErr: true},
 		{name: "idle exceeds open", change: func(c *Config) { c.Database.MaxIdleConns = c.Database.MaxOpenConns + 1 }, wantErr: true},
 		{name: "missing dsn", change: func(c *Config) { c.Database.DSN = "" }, wantErr: true},
 	}

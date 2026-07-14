@@ -125,7 +125,7 @@ func (a *App) registerDependencies() error {
 	blogHandler := blog.NewHandler(blogService, authRequired)
 	rbacHandler := rbac.NewHandler(rbacService, authRequired)
 	cmdbHandler := cmdb.NewHandler(cmdbService, authRequired, rbacService)
-	auditHandler := audit.NewHandler(auditRepo, authRequired, rbacService)
+	auditHandler := audit.NewHandler(auditRepo, authRequired, rbacService, a.log)
 	for _, item := range []struct {
 		name    string
 		handler any
@@ -148,11 +148,15 @@ func (a *App) registerDependencies() error {
 		return err
 	}
 
+	trustedProxies, err := a.cfg.HTTP.TrustedProxyPrefixes()
+	if err != nil {
+		return err
+	}
 	a.engine = router.New(router.Dependencies{
 		Config:   a.cfg,
 		Logger:   a.log,
 		Handlers: handlers,
-		Audit:    audit.Middleware(auditRecorder),
+		Audit:    audit.Middleware(auditRecorder, audit.NewClientIPResolver(trustedProxies)),
 	})
 	return a.container.Register(ioc.NamespaceAPI, "http.engine", a.engine)
 }

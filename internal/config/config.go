@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"strings"
 	"time"
@@ -26,10 +27,11 @@ type AppConfig struct {
 }
 
 type HTTPConfig struct {
-	Addr         string `json:"addr"`
-	ReadTimeout  string `json:"read_timeout"`
-	WriteTimeout string `json:"write_timeout"`
-	IdleTimeout  string `json:"idle_timeout"`
+	Addr              string   `json:"addr"`
+	ReadTimeout       string   `json:"read_timeout"`
+	WriteTimeout      string   `json:"write_timeout"`
+	IdleTimeout       string   `json:"idle_timeout"`
+	TrustedProxyCIDRs []string `json:"trusted_proxy_cidrs"`
 }
 
 type LogConfig struct {
@@ -84,6 +86,9 @@ func (c Config) Validate() error {
 	}
 	if _, err := net.ResolveTCPAddr("tcp", c.HTTP.Addr); err != nil {
 		return fmt.Errorf("http.addr is invalid: %w", err)
+	}
+	if _, err := c.HTTP.TrustedProxyPrefixes(); err != nil {
+		return err
 	}
 	for name, value := range map[string]string{
 		"http.read_timeout": c.HTTP.ReadTimeout, "http.write_timeout": c.HTTP.WriteTimeout,
@@ -146,6 +151,9 @@ func applyEnv(target *Config) {
 	if value := os.Getenv("BOOK_API_HTTP_ADDR"); value != "" {
 		target.HTTP.Addr = value
 	}
+	if value, ok := os.LookupEnv("BOOK_API_TRUSTED_PROXY_CIDRS"); ok {
+		target.HTTP.TrustedProxyCIDRs = splitNonEmpty(value)
+	}
 	// 临时覆盖 MySQL 连接字符串，适合不同机器或服务器环境。
 	if value := os.Getenv("BOOK_API_DB_DSN"); value != "" {
 		target.Database.DSN = value
@@ -154,6 +162,30 @@ func applyEnv(target *Config) {
 	if value := os.Getenv("BOOK_API_LOG_LEVEL"); value != "" {
 		target.Log.Level = value
 	}
+}
+
+func (c HTTPConfig) TrustedProxyPrefixes() ([]netip.Prefix, error) {
+	prefixes := make([]netip.Prefix, 0, len(c.TrustedProxyCIDRs))
+	for _, value := range c.TrustedProxyCIDRs {
+		value = strings.TrimSpace(value)
+		prefix, err := netip.ParsePrefix(value)
+		if err != nil {
+			return nil, fmt.Errorf("http.trusted_proxy_cidrs contains %q: %w", value, err)
+		}
+		prefixes = append(prefixes, prefix.Masked())
+	}
+	return prefixes, nil
+}
+
+func splitNonEmpty(value string) []string {
+	parts := strings.Split(value, ",")
+	result := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if part = strings.TrimSpace(part); part != "" {
+			result = append(result, part)
+		}
+	}
+	return result
 }
 
 func (c HTTPConfig) ReadTimeoutDuration() time.Duration {

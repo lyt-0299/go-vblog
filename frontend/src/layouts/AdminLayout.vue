@@ -64,6 +64,7 @@ onMounted(async () => {
         <a-menu-item key="users">用户管理</a-menu-item>
         <a-menu-item v-if="can('cmdb:host:list')" key="cmdb-hosts">CMDB 主机</a-menu-item>
         <a-menu-item v-if="can('rbac:role:list')" key="roles">角色管理</a-menu-item>
+        <a-menu-item v-if="can('audit:event:list')" key="audit-events">审计中心</a-menu-item>
       </a-menu>
     </a-layout-sider>
     <a-layout>

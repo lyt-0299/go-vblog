@@ -10,7 +10,7 @@ import (
 )
 
 type Recorder struct {
-	repo      Repository
+	repo      RecorderRepository
 	log       *slog.Logger
 	queue     chan Event
 	stop      chan struct{}
@@ -21,7 +21,7 @@ type Recorder struct {
 	dropped   atomic.Uint64
 }
 
-func NewRecorder(repo Repository, log *slog.Logger, queueSize int) *Recorder {
+func NewRecorder(repo RecorderRepository, log *slog.Logger, queueSize int) *Recorder {
 	if queueSize < 1 {
 		queueSize = 256
 	}
@@ -34,6 +34,7 @@ func (r *Recorder) Init(context.Context) error {
 	return nil
 }
 func (r *Recorder) Emit(event Event) bool {
+	event = prepare(event)
 	// Emit 持有读锁直到本次非阻塞发送结束；Destroy 取得写锁后，后续事件不能再进入队列。
 	r.emitMu.RLock()
 	defer r.emitMu.RUnlock()
@@ -50,7 +51,12 @@ func (r *Recorder) Emit(event Event) bool {
 	}
 }
 func (r *Recorder) EmitCritical(ctx context.Context, event Event) error {
-	return r.repo.Enqueue(ctx, event)
+	return r.repo.Enqueue(ctx, prepare(event))
+}
+
+func prepare(event Event) Event {
+	event.Payload = SanitizeJSON(event.Payload)
+	return event
 }
 func (r *Recorder) Dropped() uint64 { return r.dropped.Load() }
 func (r *Recorder) runQueue() {
@@ -108,7 +114,14 @@ func (r *Recorder) relayBatch() {
 			err = r.repo.InsertEvent(ctx, event)
 		}
 		if err != nil {
-			_ = r.repo.MarkFailed(ctx, item.ID, err, time.Now().UTC().Add(time.Minute))
+			// 批次 Context 可能已在解码/写入阶段耗尽；状态推进使用独立短预算，
+			// 否则同一到期记录会每秒被重新取出且没有任何失败证据。
+			markCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			markErr := r.repo.MarkFailed(markCtx, item.ID, err, time.Now().UTC().Add(time.Minute))
+			cancel()
+			if markErr != nil {
+				r.log.Error("mark audit outbox failed", "id", item.ID, "error", markErr)
+			}
 			continue
 		}
 		if err := r.repo.MarkPublished(ctx, item.ID); err != nil {

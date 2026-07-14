@@ -53,6 +53,34 @@ func TestAuditObservesStatusWrittenByErrorHandler(t *testing.T) {
 	}
 }
 
+func TestAuditStillRunsAfterRecoveredPanic(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	observedStatus := 0
+	auditMiddleware := func(c *gin.Context) {
+		c.Next()
+		observedStatus = c.Writer.Status()
+	}
+	r := New(Dependencies{
+		Config: config.Config{App: config.AppConfig{Name: "test", Env: "test"}},
+		Logger: log,
+		Audit:  auditMiddleware,
+		Handlers: []RouteRegistrar{routeRegistrarFunc(func(group gin.IRouter) {
+			group.POST("/panic", func(*gin.Context) { panic("boom") })
+		})},
+	})
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/v1/panic", nil))
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("status=%d", w.Code)
+	}
+	if observedStatus != http.StatusInternalServerError {
+		t.Fatalf("audit observed status=%d", observedStatus)
+	}
+}
+
 func TestBookRoutes(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 

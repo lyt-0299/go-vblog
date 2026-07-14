@@ -7,7 +7,8 @@
     "addr": ":8081",
     "read_timeout": "5s",
     "write_timeout": "10s",
-    "idle_timeout": "60s"
+    "idle_timeout": "60s",
+    "trusted_proxy_cidrs": []
   },
   "log": {
     "level": "debug",

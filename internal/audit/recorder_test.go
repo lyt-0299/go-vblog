@@ -37,6 +37,9 @@ func TestRecorderDestroyDrainsQueueAndRejectsLaterEvents(t *testing.T) {
 	if err := recorder.Destroy(ctx); err != nil {
 		t.Fatalf("destroy recorder: %v", err)
 	}
+	if err := recorder.Destroy(ctx); err != nil {
+		t.Fatalf("second destroy recorder: %v", err)
+	}
 	if got := repo.eventCount(); got != 2 {
 		t.Fatalf("expected 2 persisted events after drain, got %d", got)
 	}

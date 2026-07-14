@@ -8,7 +8,8 @@ import (
 	"vblog-stage1-book-api/internal/pkg/requestid"
 )
 
-const maxIncomingRequestIDLength = 128
+// 审计表、日志关联字段和响应头共享同一上限；避免业务成功后异步审计因列超长而失败。
+const maxIncomingRequestIDLength = 64
 
 func RequestID() gin.HandlerFunc {
 	return func(c *gin.Context) {

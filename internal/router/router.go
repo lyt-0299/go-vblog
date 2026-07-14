@@ -30,9 +30,8 @@ func New(deps Dependencies) *gin.Engine {
 
 	// 创建 Gin Engine。它是整个 HTTP 服务的路由入口。
 	r := gin.New()
-
-	// Recovery 防止某个 Handler panic 后整个服务直接崩溃。
-	r.Use(gin.Recovery())
+	// 禁用 Gin 默认的“信任全部代理”。审计模块使用显式 CIDR 解析器处理转发链。
+	_ = r.SetTrustedProxies(nil)
 
 	// RequestID 给每个请求生成追踪 ID，方便排查日志。
 	r.Use(middleware.RequestID())
@@ -41,10 +40,12 @@ func New(deps Dependencies) *gin.Engine {
 	r.Use(middleware.AccessLog(deps.Logger))
 
 	if deps.Audit != nil {
-		// Audit 必须包在 ErrorHandler 外层：Gin 按注册顺序进入、按相反顺序返回。
-		// 这样 ErrorHandler 先把 c.Error 转成最终 4xx/5xx，Audit 返回时才能读到真实状态。
+		// Audit 同时包在 Recovery 和 ErrorHandler 外层。下游 panic 先由 Recovery 写成 500，
+		// 普通错误先由 ErrorHandler 写成 4xx/5xx，Audit 返回时都能读取最终状态。
 		r.Use(deps.Audit)
 	}
+	// Recovery 必须位于 Audit 内层，否则 panic 展开 Audit 栈帧后才被恢复，会漏记事件。
+	r.Use(gin.Recovery())
 	// ErrorHandler 统一处理 Handler 里 c.Error(...) 记录的错误。
 	r.Use(middleware.ErrorHandler(deps.Logger))
 

@@ -31,6 +31,12 @@ const router = createRouter({
           meta: { title: '角色管理', permission: 'rbac:role:list' },
         },
         {
+          path: 'audit/events',
+          name: 'audit-events',
+          component: () => import('../views/audit/AuditEventsView.vue'),
+          meta: { title: '审计中心', permission: 'audit:event:list' },
+        },
+        {
           path: 'forbidden',
           name: 'forbidden',
           component: () => import('../views/AccessStatusView.vue'),

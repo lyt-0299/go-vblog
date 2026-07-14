@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 
 	permissionv1 "vblog-stage1-book-api/gen/vblog/permission/v1"
+	"vblog-stage1-book-api/internal/rbac"
 )
 
 type checkerFunc func(context.Context, uint, string) (bool, error)
@@ -27,7 +28,7 @@ func TestPermissionServiceOverBufconn(t *testing.T) {
 	listener := bufconn.Listen(1 << 20)
 	grpcServer := grpc.NewServer()
 	server, err := NewServer(checkerFunc(func(_ context.Context, userID uint, action string) (bool, error) {
-		return userID == 7 && action == "cmdb:host:read", nil
+		return userID == 7 && action == rbac.PermissionCMDBHostList, nil
 	}), "policy-v1")
 	if err != nil {
 		t.Fatal(err)
@@ -47,7 +48,7 @@ func TestPermissionServiceOverBufconn(t *testing.T) {
 	t.Cleanup(func() { _ = conn.Close() })
 	client := permissionv1.NewPermissionServiceClient(conn)
 	response, err := client.Decide(context.Background(), &permissionv1.DecideRequest{
-		SubjectId: 7, Service: "cmdb", Action: "cmdb:host:read",
+		SubjectId: 7, Service: "cmdb", Action: rbac.PermissionCMDBHostList,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -62,7 +63,7 @@ func TestPermissionServiceOverBufconn(t *testing.T) {
 	}
 	for _, subjectID := range []uint64{7, 8} {
 		if err := stream.Send(&permissionv1.SyncDecisionsRequest{Decision: &permissionv1.DecideRequest{
-			SubjectId: subjectID, Service: "cmdb", Action: "cmdb:host:read",
+			SubjectId: subjectID, Service: "cmdb", Action: rbac.PermissionCMDBHostList,
 		}}); err != nil {
 			t.Fatal(err)
 		}

@@ -3,6 +3,7 @@ package rbac
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -40,10 +41,17 @@ func NewRemotePermissionChecker(client PolicyClient, service string, timeout tim
 	if timeout <= 0 {
 		timeout = 800 * time.Millisecond
 	}
-	return &RemotePermissionChecker{client: client, service: service, timeout: timeout}
+	return &RemotePermissionChecker{client: client, service: strings.TrimSpace(service), timeout: timeout}
 }
 
 func (c *RemotePermissionChecker) HasPermission(ctx context.Context, userID uint, action string) (bool, error) {
+	if c == nil || c.client == nil {
+		return false, fmt.Errorf("central authorization client is nil")
+	}
+	action = strings.TrimSpace(action)
+	if userID == 0 || c.service == "" || action == "" {
+		return false, fmt.Errorf("central authorization subject, service and action are required")
+	}
 	decisionCtx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 	decision, err := c.client.Decide(decisionCtx, DecisionRequest{SubjectID: userID, Service: c.service, Action: action})

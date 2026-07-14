@@ -25,12 +25,12 @@ func (h *Handler) RegisterRoutes(router gin.IRouter) {
 	{
 		group.GET("/me/permissions", h.MyPermissions)
 		group.GET("/me/decision", h.MyDecision)
-		group.GET("/permissions", Require(h.service, "rbac:role:list"), h.ListPermissions)
-		group.GET("/roles", Require(h.service, "rbac:role:list"), h.ListRoles)
-		group.POST("/roles", Require(h.service, "rbac:role:create"), h.CreateRole)
-		group.PUT("/roles/:id/permissions", Require(h.service, "rbac:role:grant"), h.ReplaceRolePermissions)
-		group.PUT("/roles/:id/scopes", Require(h.service, "rbac:role:grant"), h.ReplaceRoleScopes)
-		group.PUT("/users/:id/roles", Require(h.service, "rbac:user:grant"), h.ReplaceUserRoles)
+		group.GET("/permissions", Require(h.service, PermissionRBACRoleList), h.ListPermissions)
+		group.GET("/roles", Require(h.service, PermissionRBACRoleList), h.ListRoles)
+		group.POST("/roles", Require(h.service, PermissionRBACRoleCreate), h.CreateRole)
+		group.PUT("/roles/:id/permissions", Require(h.service, PermissionRBACRoleGrant), h.ReplaceRolePermissions)
+		group.PUT("/roles/:id/scopes", Require(h.service, PermissionRBACRoleGrant), h.ReplaceRoleScopes)
+		group.PUT("/users/:id/roles", Require(h.service, PermissionRBACUserGrant), h.ReplaceUserRoles)
 	}
 }
 

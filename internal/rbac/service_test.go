@@ -5,16 +5,26 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net/http"
 	"testing"
+
+	"vblog-stage1-book-api/internal/pkg/apperror"
 )
 
 type fakeRepository struct {
-	codes     []string
-	scopes    []string
-	scopeErr  error
-	role      Role
-	resource  string
-	newScopes []string
+	codes                   []string
+	scopes                  []string
+	scopeErr                error
+	userExists              bool
+	missingRoleIDs          []uint
+	missingPermissionIDs    []uint
+	role                    Role
+	resource                string
+	newScopes               []string
+	replacedPermissionIDs   []uint
+	replacedUserRoleIDs     []uint
+	replacedPermissionsCall bool
+	replacedUserRolesCall   bool
 }
 
 func (f *fakeRepository) PermissionCodes(context.Context, uint) ([]string, error) {
@@ -26,6 +36,15 @@ func (f *fakeRepository) ScopeValues(context.Context, uint, string) ([]string, e
 	}
 	return append([]string(nil), f.scopes...), nil
 }
+func (f *fakeRepository) UserExists(context.Context, uint) (bool, error) {
+	return f.userExists, nil
+}
+func (f *fakeRepository) MissingRoleIDs(context.Context, []uint) ([]uint, error) {
+	return append([]uint(nil), f.missingRoleIDs...), nil
+}
+func (f *fakeRepository) MissingPermissionIDs(context.Context, []uint) ([]uint, error) {
+	return append([]uint(nil), f.missingPermissionIDs...), nil
+}
 func (f *fakeRepository) ListRoles(context.Context) ([]Role, error)             { return nil, nil }
 func (f *fakeRepository) ListPermissions(context.Context) ([]Permission, error) { return nil, nil }
 func (f *fakeRepository) CreateRole(_ context.Context, role *Role, _ []uint) error {
@@ -33,15 +52,23 @@ func (f *fakeRepository) CreateRole(_ context.Context, role *Role, _ []uint) err
 	f.role = *role
 	return nil
 }
-func (f *fakeRepository) ReplaceRolePermissions(context.Context, uint, []uint) error { return nil }
+func (f *fakeRepository) ReplaceRolePermissions(_ context.Context, _ uint, values []uint) error {
+	f.replacedPermissionsCall = true
+	f.replacedPermissionIDs = append([]uint(nil), values...)
+	return nil
+}
 func (f *fakeRepository) ReplaceRoleScopes(_ context.Context, _ uint, resource string, values []string) error {
 	f.resource = resource
 	f.newScopes = append([]string(nil), values...)
 	return nil
 }
-func (f *fakeRepository) ReplaceUserRoles(context.Context, uint, []uint) error { return nil }
-func (f *fakeRepository) Seed(context.Context, []Permission, []Role) error     { return nil }
-func (f *fakeRepository) BootstrapFirstAdmin(context.Context) error            { return nil }
+func (f *fakeRepository) ReplaceUserRoles(_ context.Context, _ uint, values []uint) error {
+	f.replacedUserRolesCall = true
+	f.replacedUserRoleIDs = append([]uint(nil), values...)
+	return nil
+}
+func (f *fakeRepository) Seed(context.Context, []Permission, []Role) error { return nil }
+func (f *fakeRepository) BootstrapFirstAdmin(context.Context) error        { return nil }
 
 func TestHasPermission(t *testing.T) {
 	service := NewService(&fakeRepository{codes: []string{"cmdb:host:list", "rbac:role:list"}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -105,5 +132,103 @@ func TestReplaceRoleScopesNormalizesValues(t *testing.T) {
 	}
 	if repo.resource != "environment" || len(repo.newScopes) != 2 || repo.newScopes[0] != "prod" || repo.newScopes[1] != "test" {
 		t.Fatalf("resource=%q scopes=%v", repo.resource, repo.newScopes)
+	}
+}
+
+func TestReplaceRoleScopesRejectsWildcardMixedWithSpecificValues(t *testing.T) {
+	service := NewService(&fakeRepository{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	err := service.ReplaceRoleScopes(context.Background(), 3, ReplaceRoleScopesRequest{
+		Resource: "environment",
+		Values:   []string{"*", "prod"},
+	})
+	if err == nil {
+		t.Fatal("expected mixed wildcard scope to be rejected")
+	}
+}
+
+func TestReplaceRoleScopesRejectsEmptyValues(t *testing.T) {
+	service := NewService(&fakeRepository{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	err := service.ReplaceRoleScopes(context.Background(), 3, ReplaceRoleScopesRequest{
+		Resource: "environment",
+		Values:   []string{},
+	})
+	appErr, ok := apperror.From(err)
+	if !ok || appErr.HTTPStatus != http.StatusBadRequest {
+		t.Fatalf("expected 400 for empty scope, got %v", err)
+	}
+}
+
+func TestEmptySlicesExplicitlyClearPermissionAndRoleBindings(t *testing.T) {
+	repo := &fakeRepository{userExists: true}
+	service := NewService(repo, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	if err := service.ReplaceRolePermissions(context.Background(), 3, []uint{}); err != nil {
+		t.Fatal(err)
+	}
+	if !repo.replacedPermissionsCall || len(repo.replacedPermissionIDs) != 0 {
+		t.Fatalf("permission clear was not forwarded: %#v", repo.replacedPermissionIDs)
+	}
+
+	if err := service.ReplaceUserRoles(context.Background(), 7, []uint{}); err != nil {
+		t.Fatal(err)
+	}
+	if !repo.replacedUserRolesCall || len(repo.replacedUserRoleIDs) != 0 {
+		t.Fatalf("role clear was not forwarded: %#v", repo.replacedUserRoleIDs)
+	}
+}
+
+func TestCreateRoleRejectsUnknownPermissionIDs(t *testing.T) {
+	service := NewService(&fakeRepository{missingPermissionIDs: []uint{99}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	_, err := service.CreateRole(context.Background(), CreateRoleRequest{
+		Code: "operator", Name: "运维人员", PermissionIDs: []uint{1, 99},
+	})
+	appErr, ok := apperror.From(err)
+	if !ok || appErr.HTTPStatus != http.StatusBadRequest {
+		t.Fatalf("expected 400 for unknown permission IDs, got %v", err)
+	}
+}
+
+func TestRequestIDsRejectZeroAndDeduplicate(t *testing.T) {
+	if _, err := normalizeRequestIDs([]uint{1, 0, 2}); err == nil {
+		t.Fatal("zero ID must be rejected instead of silently discarded")
+	}
+	got, err := normalizeRequestIDs([]uint{3, 1, 3, 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []uint{3, 1}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("normalized IDs=%v want=%v", got, want)
+	}
+}
+
+func TestRequestIDsRejectOversizedInternalCall(t *testing.T) {
+	values := make([]uint, maxBindingIDs+1)
+	for index := range values {
+		values[index] = uint(index + 1)
+	}
+	if _, err := normalizeRequestIDs(values); err == nil {
+		t.Fatal("internal callers must not bypass the batch size limit")
+	}
+}
+
+func TestReplaceUserRolesValidatesTargetsBeforeWriting(t *testing.T) {
+	tests := []struct {
+		name       string
+		repo       *fakeRepository
+		wantStatus int
+	}{
+		{name: "unknown user", repo: &fakeRepository{}, wantStatus: http.StatusNotFound},
+		{name: "unknown role", repo: &fakeRepository{userExists: true, missingRoleIDs: []uint{88}}, wantStatus: http.StatusBadRequest},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			service := NewService(tt.repo, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			err := service.ReplaceUserRoles(context.Background(), 7, []uint{2, 88})
+			appErr, ok := apperror.From(err)
+			if !ok || appErr.HTTPStatus != tt.wantStatus {
+				t.Fatalf("expected status %d, got %v", tt.wantStatus, err)
+			}
+		})
 	}
 }

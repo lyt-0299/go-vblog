@@ -23,20 +23,20 @@ func TestPermissionClosureExecutionTime(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	trace := make([]string, 0)
 	engine := gin.New()
-	permission := makePermission("asset:read", &trace)
+	permission := makePermission("cmdb:host:list", &trace)
 	engine.GET("/assets", permission, func(c *gin.Context) {
 		trace = append(trace, "handler")
 		c.Status(http.StatusNoContent)
 	})
 
 	// 注册完成但尚未发请求：只有工厂函数运行过。
-	if diff := cmp.Diff([]string{"factory:asset:read"}, trace); diff != "" {
+	if diff := cmp.Diff([]string{"factory:cmdb:host:list"}, trace); diff != "" {
 		t.Fatalf("before request (-want +got):\n%s", diff)
 	}
 	request := httptest.NewRequest(http.MethodGet, "/assets", nil)
 	response := httptest.NewRecorder()
 	engine.ServeHTTP(response, request)
-	want := []string{"factory:asset:read", "request:asset:read", "handler"}
+	want := []string{"factory:cmdb:host:list", "request:cmdb:host:list", "handler"}
 	if diff := cmp.Diff(want, trace); diff != "" {
 		t.Fatalf("trace (-want +got):\n%s", diff)
 	}

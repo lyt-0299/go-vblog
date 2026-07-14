@@ -4,9 +4,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/netip"
+	"net/url"
 	"os"
 	"strings"
 	"time"
+	"unicode"
 )
 
 type Config struct {
@@ -18,6 +21,12 @@ type Config struct {
 	Log LogConfig `json:"log"`
 	// Database 是数据库配置，比如 MySQL DSN 和连接池参数。
 	Database DatabaseConfig `json:"database"`
+	// Pipeline 是执行控制面的地址和单次调用预算。
+	Pipeline PipelineConfig `json:"pipeline"`
+	// Observability 是 Prometheus 查询地址和单面板调用预算。
+	Observability ObservabilityConfig `json:"observability"`
+	// Diagnostics 是默认关闭、与业务端口隔离的 pprof 监听配置。
+	Diagnostics DiagnosticsConfig `json:"diagnostics"`
 }
 
 type AppConfig struct {
@@ -26,10 +35,11 @@ type AppConfig struct {
 }
 
 type HTTPConfig struct {
-	Addr         string `json:"addr"`
-	ReadTimeout  string `json:"read_timeout"`
-	WriteTimeout string `json:"write_timeout"`
-	IdleTimeout  string `json:"idle_timeout"`
+	Addr              string   `json:"addr"`
+	ReadTimeout       string   `json:"read_timeout"`
+	WriteTimeout      string   `json:"write_timeout"`
+	IdleTimeout       string   `json:"idle_timeout"`
+	TrustedProxyCIDRs []string `json:"trusted_proxy_cidrs"`
 }
 
 type LogConfig struct {
@@ -45,6 +55,22 @@ type DatabaseConfig struct {
 	MaxIdleConns    int    `json:"max_idle_conns"`
 	ConnMaxLifetime string `json:"conn_max_lifetime"`
 	ConnMaxIdleTime string `json:"conn_max_idle_time"`
+}
+
+type PipelineConfig struct {
+	BaseURL string `json:"base_url"`
+	Timeout string `json:"timeout"`
+}
+
+type ObservabilityConfig struct {
+	PrometheusURL string `json:"prometheus_url"`
+	QueryTimeout  string `json:"query_timeout"`
+}
+
+type DiagnosticsConfig struct {
+	Addr string `json:"addr"`
+	// Token 只允许从环境变量/Secret 注入，配置文件中的同名字段会被忽略。
+	Token string `json:"-"`
 }
 
 func Load(path string) (Config, error) {
@@ -82,13 +108,21 @@ func (c Config) Validate() error {
 	default:
 		return fmt.Errorf("app.env must be one of dev, test, prod")
 	}
-	if _, err := net.ResolveTCPAddr("tcp", c.HTTP.Addr); err != nil {
+	httpAddr, err := net.ResolveTCPAddr("tcp", c.HTTP.Addr)
+	if err != nil {
 		return fmt.Errorf("http.addr is invalid: %w", err)
+	}
+	if err := c.Diagnostics.validate(httpAddr); err != nil {
+		return err
+	}
+	if _, err := c.HTTP.TrustedProxyPrefixes(); err != nil {
+		return err
 	}
 	for name, value := range map[string]string{
 		"http.read_timeout": c.HTTP.ReadTimeout, "http.write_timeout": c.HTTP.WriteTimeout,
 		"http.idle_timeout": c.HTTP.IdleTimeout, "database.conn_max_lifetime": c.Database.ConnMaxLifetime,
-		"database.conn_max_idle_time": c.Database.ConnMaxIdleTime,
+		"database.conn_max_idle_time": c.Database.ConnMaxIdleTime, "pipeline.timeout": c.Pipeline.Timeout,
+		"observability.query_timeout": c.Observability.QueryTimeout,
 	} {
 		duration, err := time.ParseDuration(value)
 		if err != nil || duration <= 0 {
@@ -109,6 +143,20 @@ func (c Config) Validate() error {
 	}
 	if c.Database.MaxIdleConns > c.Database.MaxOpenConns {
 		return fmt.Errorf("database.max_idle_conns cannot exceed max_open_conns")
+	}
+	pipelineURL, err := url.Parse(strings.TrimSpace(c.Pipeline.BaseURL))
+	if err != nil || (pipelineURL.Scheme != "http" && pipelineURL.Scheme != "https") || pipelineURL.Host == "" {
+		return fmt.Errorf("pipeline.base_url must be an absolute http or https URL")
+	}
+	if pipelineURL.User != nil {
+		return fmt.Errorf("pipeline.base_url must not contain credentials")
+	}
+	prometheusURL, err := url.Parse(strings.TrimSpace(c.Observability.PrometheusURL))
+	if err != nil || (prometheusURL.Scheme != "http" && prometheusURL.Scheme != "https") || prometheusURL.Host == "" {
+		return fmt.Errorf("observability.prometheus_url must be an absolute http or https URL")
+	}
+	if prometheusURL.User != nil {
+		return fmt.Errorf("observability.prometheus_url must not contain credentials")
 	}
 	return nil
 }
@@ -138,6 +186,15 @@ func defaultConfig() Config {
 			ConnMaxLifetime: "30m",
 			ConnMaxIdleTime: "10m",
 		},
+		Pipeline: PipelineConfig{
+			BaseURL: "http://127.0.0.1:8090",
+			Timeout: "5s",
+		},
+		Observability: ObservabilityConfig{
+			PrometheusURL: "http://127.0.0.1:9090",
+			QueryTimeout:  "3s",
+		},
+		Diagnostics: DiagnosticsConfig{},
 	}
 }
 
@@ -145,6 +202,9 @@ func applyEnv(target *Config) {
 	// 临时覆盖 HTTP 监听地址，例如 BOOK_API_HTTP_ADDR=:8082。
 	if value := os.Getenv("BOOK_API_HTTP_ADDR"); value != "" {
 		target.HTTP.Addr = value
+	}
+	if value, ok := os.LookupEnv("BOOK_API_TRUSTED_PROXY_CIDRS"); ok {
+		target.HTTP.TrustedProxyCIDRs = splitNonEmpty(value)
 	}
 	// 临时覆盖 MySQL 连接字符串，适合不同机器或服务器环境。
 	if value := os.Getenv("BOOK_API_DB_DSN"); value != "" {
@@ -154,6 +214,86 @@ func applyEnv(target *Config) {
 	if value := os.Getenv("BOOK_API_LOG_LEVEL"); value != "" {
 		target.Log.Level = value
 	}
+	if value := os.Getenv("BOOK_API_PIPELINE_BASE_URL"); value != "" {
+		target.Pipeline.BaseURL = value
+	}
+	if value := os.Getenv("BOOK_API_PIPELINE_TIMEOUT"); value != "" {
+		target.Pipeline.Timeout = value
+	}
+	if value := os.Getenv("BOOK_API_PROMETHEUS_URL"); value != "" {
+		target.Observability.PrometheusURL = value
+	}
+	if value := os.Getenv("BOOK_API_PROMETHEUS_QUERY_TIMEOUT"); value != "" {
+		target.Observability.QueryTimeout = value
+	}
+	if value, ok := os.LookupEnv("BOOK_API_DIAGNOSTICS_ADDR"); ok {
+		target.Diagnostics.Addr = value
+	}
+	if value, ok := os.LookupEnv("BOOK_API_DIAGNOSTICS_TOKEN"); ok {
+		target.Diagnostics.Token = value
+	}
+}
+
+func (c DiagnosticsConfig) Enabled() bool {
+	return strings.TrimSpace(c.Addr) != "" && c.Token != ""
+}
+
+func (c DiagnosticsConfig) validate(httpAddr *net.TCPAddr) error {
+	addrSet := strings.TrimSpace(c.Addr) != ""
+	tokenSet := c.Token != ""
+	if addrSet != tokenSet {
+		return fmt.Errorf("diagnostics.addr and BOOK_API_DIAGNOSTICS_TOKEN must be configured together")
+	}
+	if !addrSet {
+		return nil
+	}
+	if len(c.Token) < 16 {
+		return fmt.Errorf("BOOK_API_DIAGNOSTICS_TOKEN must contain at least 16 bytes")
+	}
+	if strings.IndexFunc(c.Token, unicode.IsSpace) >= 0 {
+		return fmt.Errorf("BOOK_API_DIAGNOSTICS_TOKEN must not contain whitespace")
+	}
+	diagnosticsAddr, err := net.ResolveTCPAddr("tcp", c.Addr)
+	if err != nil {
+		return fmt.Errorf("diagnostics.addr is invalid: %w", err)
+	}
+	if tcpAddressesOverlap(httpAddr, diagnosticsAddr) {
+		return fmt.Errorf("diagnostics.addr must not overlap http.addr")
+	}
+	return nil
+}
+
+func tcpAddressesOverlap(left, right *net.TCPAddr) bool {
+	if left == nil || right == nil || left.Port != right.Port {
+		return false
+	}
+	leftWildcard := len(left.IP) == 0 || left.IP.IsUnspecified()
+	rightWildcard := len(right.IP) == 0 || right.IP.IsUnspecified()
+	return leftWildcard || rightWildcard || left.IP.Equal(right.IP)
+}
+
+func (c HTTPConfig) TrustedProxyPrefixes() ([]netip.Prefix, error) {
+	prefixes := make([]netip.Prefix, 0, len(c.TrustedProxyCIDRs))
+	for _, value := range c.TrustedProxyCIDRs {
+		value = strings.TrimSpace(value)
+		prefix, err := netip.ParsePrefix(value)
+		if err != nil {
+			return nil, fmt.Errorf("http.trusted_proxy_cidrs contains %q: %w", value, err)
+		}
+		prefixes = append(prefixes, prefix.Masked())
+	}
+	return prefixes, nil
+}
+
+func splitNonEmpty(value string) []string {
+	parts := strings.Split(value, ",")
+	result := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if part = strings.TrimSpace(part); part != "" {
+			result = append(result, part)
+		}
+	}
+	return result
 }
 
 func (c HTTPConfig) ReadTimeoutDuration() time.Duration {
@@ -174,6 +314,14 @@ func (c DatabaseConfig) ConnMaxLifetimeDuration() time.Duration {
 
 func (c DatabaseConfig) ConnMaxIdleTimeDuration() time.Duration {
 	return parseDurationOrDefault(c.ConnMaxIdleTime, 10*time.Minute)
+}
+
+func (c PipelineConfig) TimeoutDuration() time.Duration {
+	return parseDurationOrDefault(c.Timeout, 5*time.Second)
+}
+
+func (c ObservabilityConfig) QueryTimeoutDuration() time.Duration {
+	return parseDurationOrDefault(c.QueryTimeout, 3*time.Second)
 }
 
 func parseDurationOrDefault(value string, fallback time.Duration) time.Duration {

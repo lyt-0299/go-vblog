@@ -12,17 +12,28 @@ import (
 	"time"
 )
 
+const maxPrometheusBody int64 = 4 << 20
+
+var (
+	ErrQueryNotAllowed  = errors.New("prometheus query is not allowed")
+	ErrResponseTooLarge = errors.New("prometheus response is too large")
+	ErrInvalidResponse  = errors.New("invalid prometheus response")
+	ErrUpstreamStatus   = errors.New("prometheus returned non-success status")
+	ErrQueryFailed      = errors.New("prometheus query failed")
+)
+
 var fixedPromQL = map[string]string{
-	"http_error_ratio": `sum(rate(vblog_http_requests_total{status=~"5.."}[5m])) / clamp_min(sum(rate(vblog_http_requests_total[5m])), 1e-9)`,
-	"http_p95_seconds": `histogram_quantile(0.95, sum by (le) (rate(vblog_http_request_duration_seconds_bucket[5m])))`,
-	"running_jobs":     `vblog_job_running`,
-	"running_releases": `vblog_release_running`,
+	"vblog_http_error_ratio":    `sum(rate(vblog_http_requests_total{status=~"5.."}[5m])) / clamp_min(sum(rate(vblog_http_requests_total[5m])), 1e-9)`,
+	"vblog_http_p95_seconds":    `histogram_quantile(0.95, sum by (le) (rate(vblog_http_request_duration_seconds_bucket[5m])))`,
+	"vblog_release_pending":     `sum(vblog_release_records{status="pending_approval"})`,
+	"pipeline_http_error_ratio": `sum(rate(go_pipeline_http_requests_total{status_class="5xx"}[5m])) / clamp_min(sum(rate(go_pipeline_http_requests_total[5m])), 1e-9)`,
+	"pipeline_http_p95_seconds": `histogram_quantile(0.95, sum by (le) (rate(go_pipeline_http_request_duration_seconds_bucket[5m])))`,
+	"pipeline_run_failure_rate": `sum(rate(go_pipeline_pipeline_runs_finished_total{result="failed"}[15m]))`,
 }
 
 type PrometheusQueryResult struct {
-	Name   string          `json:"name"`
-	PromQL string          `json:"promql"`
-	Data   json.RawMessage `json:"data"`
+	Name string
+	Data json.RawMessage
 }
 
 type PrometheusClient struct {
@@ -31,9 +42,15 @@ type PrometheusClient struct {
 }
 
 func NewPrometheusClient(rawURL string, client *http.Client) (*PrometheusClient, error) {
-	baseURL, err := url.Parse(strings.TrimRight(rawURL, "/"))
-	if err != nil || baseURL.Scheme == "" || baseURL.Host == "" {
-		return nil, fmt.Errorf("invalid prometheus url: %w", err)
+	baseURL, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return nil, fmt.Errorf("parse prometheus url: %w", err)
+	}
+	if (baseURL.Scheme != "http" && baseURL.Scheme != "https") || baseURL.Host == "" {
+		return nil, errors.New("prometheus url must be an absolute http or https URL")
+	}
+	if baseURL.User != nil {
+		return nil, errors.New("prometheus url must not contain credentials")
 	}
 	if client == nil {
 		return nil, errors.New("prometheus http client is required")
@@ -41,11 +58,16 @@ func NewPrometheusClient(rawURL string, client *http.Client) (*PrometheusClient,
 	return &PrometheusClient{baseURL: baseURL, http: client}, nil
 }
 
-func (c *PrometheusClient) Query(ctx context.Context, name string, at time.Time) (PrometheusQueryResult, error) {
+func (c *PrometheusClient) Query(
+	ctx context.Context,
+	name string,
+	at time.Time,
+) (PrometheusQueryResult, error) {
 	expression, ok := fixedPromQL[name]
 	if !ok {
-		return PrometheusQueryResult{}, fmt.Errorf("prometheus query %q is not allowed", name)
+		return PrometheusQueryResult{}, fmt.Errorf("%w: %q", ErrQueryNotAllowed, name)
 	}
+
 	endpoint := *c.baseURL
 	endpoint.Path = strings.TrimRight(endpoint.Path, "/") + "/api/v1/query"
 	query := endpoint.Query()
@@ -65,16 +87,26 @@ func (c *PrometheusClient) Query(ctx context.Context, name string, at time.Time)
 		return PrometheusQueryResult{}, fmt.Errorf("query prometheus: %w", err)
 	}
 	defer response.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(response.Body, 4<<20))
+
+	body, err := io.ReadAll(io.LimitReader(response.Body, maxPrometheusBody+1))
 	if err != nil {
 		return PrometheusQueryResult{}, fmt.Errorf("read prometheus response: %w", err)
+	}
+	if int64(len(body)) > maxPrometheusBody {
+		return PrometheusQueryResult{}, ErrResponseTooLarge
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		if len(body) > 4<<10 {
 			body = body[:4<<10]
 		}
-		return PrometheusQueryResult{}, fmt.Errorf("prometheus status=%d body=%q", response.StatusCode, strings.TrimSpace(string(body)))
+		return PrometheusQueryResult{}, fmt.Errorf(
+			"%w: status=%d body=%q",
+			ErrUpstreamStatus,
+			response.StatusCode,
+			strings.TrimSpace(string(body)),
+		)
 	}
+
 	var envelope struct {
 		Status    string          `json:"status"`
 		Data      json.RawMessage `json:"data"`
@@ -82,10 +114,22 @@ func (c *PrometheusClient) Query(ctx context.Context, name string, at time.Time)
 		Error     string          `json:"error"`
 	}
 	if err := json.Unmarshal(body, &envelope); err != nil {
-		return PrometheusQueryResult{}, fmt.Errorf("decode prometheus response: %w", err)
+		return PrometheusQueryResult{}, fmt.Errorf("%w: decode envelope: %v", ErrInvalidResponse, err)
 	}
 	if envelope.Status != "success" {
-		return PrometheusQueryResult{}, fmt.Errorf("prometheus query failed type=%s error=%s", envelope.ErrorType, envelope.Error)
+		return PrometheusQueryResult{}, fmt.Errorf(
+			"%w: type=%s error=%s",
+			ErrQueryFailed,
+			envelope.ErrorType,
+			envelope.Error,
+		)
 	}
-	return PrometheusQueryResult{Name: name, PromQL: expression, Data: envelope.Data}, nil
+	var data struct {
+		ResultType string            `json:"resultType"`
+		Result     []json.RawMessage `json:"result"`
+	}
+	if err := json.Unmarshal(envelope.Data, &data); err != nil || data.ResultType != "vector" || data.Result == nil {
+		return PrometheusQueryResult{}, fmt.Errorf("%w: expected vector data", ErrInvalidResponse)
+	}
+	return PrometheusQueryResult{Name: name, Data: envelope.Data}, nil
 }

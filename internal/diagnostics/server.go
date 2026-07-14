@@ -2,25 +2,30 @@ package diagnostics
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/pprof"
 	"strings"
+	"sync"
 	"time"
+	"unicode"
 )
 
-// Config 把诊断端口与业务端口分开。Token 必须由 Secret 引用注入，不能写进仓库。
-type Config struct {
-	Addr  string
-	Token string
-}
+const minTokenBytes = 16
 
-// NewHandler 使用私有 ServeMux 注册 pprof，避免 import net/http/pprof 后意外污染全局 DefaultServeMux。
-func NewHandler(cfg Config) (http.Handler, error) {
-	if len(strings.TrimSpace(cfg.Token)) < 16 {
-		return nil, fmt.Errorf("diagnostics token must contain at least 16 characters")
+// NewHandler builds an authenticated pprof handler on a private ServeMux.
+// It deliberately avoids importing net/http/pprof for its DefaultServeMux side effect.
+func NewHandler(token string) (http.Handler, error) {
+	if len(token) < minTokenBytes {
+		return nil, fmt.Errorf("diagnostics token must contain at least %d bytes", minTokenBytes)
+	}
+	if strings.IndexFunc(token, unicode.IsSpace) >= 0 {
+		return nil, errors.New("diagnostics token must not contain whitespace")
 	}
 
 	mux := http.NewServeMux()
@@ -33,66 +38,126 @@ func NewHandler(cfg Config) (http.Handler, error) {
 		mux.Handle("/debug/pprof/"+name, pprof.Handler(name))
 	}
 
+	// Compare fixed-size digests so an attacker-controlled token length does not
+	// change the comparison loop. Network isolation and TLS remain separate controls.
+	want := sha256.Sum256([]byte(token))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		authorization := r.Header.Get("Authorization")
-		if !strings.HasPrefix(authorization, "Bearer ") {
-			w.Header().Set("WWW-Authenticate", "Bearer")
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		provided := strings.TrimPrefix(authorization, "Bearer ")
-		if subtle.ConstantTimeCompare([]byte(provided), []byte(cfg.Token)) != 1 {
-			w.Header().Set("WWW-Authenticate", "Bearer")
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
 		w.Header().Set("Cache-Control", "no-store")
+		provided, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		got := sha256.Sum256([]byte(provided))
+		if !bearer || subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
 		mux.ServeHTTP(w, r)
 	}), nil
 }
 
+// Server owns the diagnostics listener, HTTP server and Serve goroutine.
 type Server struct {
-	cfg      Config
-	http     *http.Server
+	mu       sync.RWMutex
+	addr     string
+	handler  http.Handler
+	log      *slog.Logger
 	listener net.Listener
+	server   *http.Server
+	serveErr chan error
 }
 
-func NewServer(cfg Config) *Server {
-	if cfg.Addr == "" {
-		cfg.Addr = "127.0.0.1:6060"
+func NewServer(addr, token string, log *slog.Logger) (*Server, error) {
+	handler, err := NewHandler(token)
+	if err != nil {
+		return nil, err
 	}
-	return &Server{cfg: cfg}
+	if log == nil {
+		log = slog.Default()
+	}
+	return &Server{addr: addr, handler: handler, log: log}, nil
 }
 
-// Init 先显式 Listen，让端口占用等启动错误能够返回给生命周期管理器。
-func (s *Server) Init(context.Context) error {
-	handler, err := NewHandler(s.cfg)
-	if err != nil {
-		return err
+// Init listens synchronously so an occupied or invalid address fails application startup.
+func (s *Server) Init(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("start diagnostics server: %w", err)
 	}
-	listener, err := net.Listen("tcp", s.cfg.Addr)
+	listener, err := net.Listen("tcp", s.addr)
 	if err != nil {
-		return fmt.Errorf("listen diagnostics %s: %w", s.cfg.Addr, err)
+		return fmt.Errorf("listen diagnostics on %s: %w", s.addr, err)
 	}
-	s.listener = listener
-	s.http = &http.Server{
-		Handler:           handler,
-		ReadHeaderTimeout: 3 * time.Second,
+
+	server := &http.Server{
+		Handler:           s.handler,
+		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       30 * time.Second,
 	}
+	serveErr := make(chan error, 1)
+
+	s.mu.Lock()
+	if s.server != nil {
+		s.mu.Unlock()
+		_ = listener.Close()
+		return errors.New("diagnostics server is already running")
+	}
+	s.listener = listener
+	s.server = server
+	s.serveErr = serveErr
+	s.mu.Unlock()
+
 	go func() {
-		// Serve 的非关闭错误应由应用日志/错误通道接收；教学版本保留最小生命周期接口。
-		_ = s.http.Serve(listener)
+		err := server.Serve(listener)
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			s.log.Error("diagnostics server stopped unexpectedly", "addr", listener.Addr(), "error", err)
+		}
+		serveErr <- err
 	}()
 	return nil
 }
 
+// Addr returns the bound address; for 127.0.0.1:0 it exposes the selected test port.
+func (s *Server) Addr() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.listener != nil {
+		return s.listener.Addr().String()
+	}
+	return s.addr
+}
+
+// Destroy stops accepting new requests and waits for Serve to exit.
 func (s *Server) Destroy(ctx context.Context) error {
-	if s.http == nil {
+	s.mu.Lock()
+	server := s.server
+	serveErr := s.serveErr
+	s.server = nil
+	s.listener = nil
+	s.serveErr = nil
+	s.mu.Unlock()
+	if server == nil {
 		return nil
 	}
-	if err := s.http.Shutdown(ctx); err != nil {
-		return fmt.Errorf("shutdown diagnostics server: %w", err)
+
+	shutdownErr := server.Shutdown(ctx)
+	if shutdownErr != nil {
+		// Shutdown may time out while a profile request is still active. Close makes
+		// the component honor the caller's final resource-release decision.
+		shutdownErr = errors.Join(shutdownErr, server.Close())
 	}
-	return nil
+
+	var runErr error
+	select {
+	case runErr = <-serveErr:
+		if errors.Is(runErr, http.ErrServerClosed) {
+			runErr = nil
+		}
+	case <-ctx.Done():
+		runErr = fmt.Errorf("wait for diagnostics server: %w", ctx.Err())
+	}
+	if shutdownErr != nil {
+		shutdownErr = fmt.Errorf("shutdown diagnostics server: %w", shutdownErr)
+	}
+	if runErr != nil {
+		runErr = fmt.Errorf("serve diagnostics: %w", runErr)
+	}
+	return errors.Join(shutdownErr, runErr)
 }

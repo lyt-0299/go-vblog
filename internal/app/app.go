@@ -17,11 +17,11 @@ import (
 	"vblog-stage1-book-api/internal/book"
 	"vblog-stage1-book-api/internal/cmdb"
 	"vblog-stage1-book-api/internal/config"
+	"vblog-stage1-book-api/internal/diagnostics"
 	"vblog-stage1-book-api/internal/ioc"
-	"vblog-stage1-book-api/internal/job"
-	"vblog-stage1-book-api/internal/kube"
 	"vblog-stage1-book-api/internal/middleware"
 	"vblog-stage1-book-api/internal/observability"
+	"vblog-stage1-book-api/internal/pipeline"
 	"vblog-stage1-book-api/internal/pkg/logger"
 	"vblog-stage1-book-api/internal/rbac"
 	"vblog-stage1-book-api/internal/release"
@@ -76,6 +76,20 @@ func (a *App) registerDependencies() error {
 	if err := a.container.Register(ioc.NamespaceDefault, "database", &databaseResource{db: a.db}); err != nil {
 		return err
 	}
+	if a.cfg.Diagnostics.Enabled() {
+		diagnosticsServer, err := diagnostics.NewServer(
+			a.cfg.Diagnostics.Addr,
+			a.cfg.Diagnostics.Token,
+			a.log,
+		)
+		if err != nil {
+			return fmt.Errorf("create diagnostics server: %w", err)
+		}
+		// IoC 在初始化阶段同步监听，在销毁阶段先于数据库关闭诊断端口。
+		if err := a.container.Register(ioc.NamespaceDefault, "diagnostics.server", diagnosticsServer); err != nil {
+			return err
+		}
+	}
 
 	bookRepo := book.NewGormRepository(a.db)
 	bookService := book.NewService(bookRepo, a.log)
@@ -121,39 +135,39 @@ func (a *App) registerDependencies() error {
 	if err := a.container.Register(ioc.NamespaceDefault, "audit.recorder", auditRecorder); err != nil {
 		return err
 	}
-	jobRepo := job.NewGormRepository(a.db)
-	jobService := job.NewService(jobRepo)
-	jobRegistry := job.NewRegistry()
-	if err := jobRegistry.Register("http_probe", job.NewHTTPProbeExecutor()); err != nil {
-		return err
+	pipelineClient, err := pipeline.NewClient(a.cfg.Pipeline.BaseURL, a.cfg.Pipeline.TimeoutDuration())
+	if err != nil {
+		return fmt.Errorf("create pipeline client: %w", err)
 	}
-	jobWorkers := job.NewWorkerPool(jobRepo, jobRegistry, a.log, a.cfg.App.Name, 2)
-	if err := a.container.Register(ioc.NamespaceDefault, "job.repository", jobRepo); err != nil {
-		return err
-	}
-	if err := a.container.Register(ioc.NamespaceDefault, "job.service", jobService); err != nil {
-		return err
-	}
-	if err := a.container.Register(ioc.NamespaceDefault, "job.workers", jobWorkers); err != nil {
-		return err
-	}
-	clusterRepo := kube.NewGormClusterRepository(a.db)
-	kubeFactory := kube.NewClientFactory(clusterRepo, kube.EnvCredentialProvider{})
-	kubeService := kube.NewService(kubeFactory)
-	if err := a.container.Register(ioc.NamespaceDefault, "kube.service", kubeService); err != nil {
+	if err := a.container.Register(ioc.NamespaceDefault, "pipeline.client", pipelineClient); err != nil {
 		return err
 	}
 	releaseRepo := release.NewGormRepository(a.db)
-	releaseService := release.NewService(releaseRepo, jobService)
-	if err := jobRegistry.Register("release_pipeline", release.NewExecutor(kubeService, releaseRepo)); err != nil {
-		return err
-	}
+	releaseService := release.NewService(releaseRepo, pipelineClient, rbacService, a.log)
 	if err := a.container.Register(ioc.NamespaceDefault, "release.service", releaseService); err != nil {
 		return err
 	}
-	metrics := observability.New(a.cfg.App.Name, a.cfg.App.Env)
-	metricsRefresher := observability.NewRefresher(a.db, metrics, auditRecorder.Dropped, a.log)
+	metrics, err := observability.New(a.cfg.App.Name, a.cfg.App.Env, auditRecorder.Dropped)
+	if err != nil {
+		return fmt.Errorf("create metrics: %w", err)
+	}
+	metricsRefresher := observability.NewRefresher(a.db, metrics, a.log)
 	if err := a.container.Register(ioc.NamespaceDefault, "metrics.refresher", metricsRefresher); err != nil {
+		return err
+	}
+	prometheusClient, err := observability.NewPrometheusClient(
+		a.cfg.Observability.PrometheusURL,
+		&http.Client{Timeout: a.cfg.Observability.QueryTimeoutDuration()},
+	)
+	if err != nil {
+		return fmt.Errorf("create prometheus client: %w", err)
+	}
+	observabilityService := observability.NewService(
+		prometheusClient,
+		a.cfg.Observability.QueryTimeoutDuration(),
+		a.log,
+	)
+	if err := a.container.Register(ioc.NamespaceDefault, "observability.service", observabilityService); err != nil {
 		return err
 	}
 
@@ -164,10 +178,11 @@ func (a *App) registerDependencies() error {
 	blogHandler := blog.NewHandler(blogService, authRequired)
 	rbacHandler := rbac.NewHandler(rbacService, authRequired)
 	cmdbHandler := cmdb.NewHandler(cmdbService, authRequired, rbacService)
-	auditHandler := audit.NewHandler(auditRepo, authRequired, rbacService)
-	jobHandler := job.NewHandler(jobService, authRequired, rbacService)
-	kubeHandler := kube.NewHandler(kubeService, authRequired, rbacService)
+	auditHandler := audit.NewHandler(auditRepo, authRequired, rbacService, a.log)
+	pipelineHandler := pipeline.NewHandler(pipelineClient, authRequired, rbacService, a.log)
+	kubeHandler := pipeline.NewKubeHandler(pipelineClient, authRequired, rbacService, a.log)
 	releaseHandler := release.NewHandler(releaseService, authRequired, rbacService)
+	observabilityHandler := observability.NewHandler(observabilityService, authRequired, rbacService)
 	for _, item := range []struct {
 		name    string
 		handler any
@@ -179,28 +194,35 @@ func (a *App) registerDependencies() error {
 		{name: "rbac", handler: rbacHandler},
 		{name: "cmdb", handler: cmdbHandler},
 		{name: "audit", handler: auditHandler},
-		{name: "job", handler: jobHandler},
 		{name: "kube", handler: kubeHandler},
+		{name: "pipeline", handler: pipelineHandler},
 		{name: "release", handler: releaseHandler},
+		{name: "observability", handler: observabilityHandler},
 	} {
 		if err := a.container.Register(ioc.NamespaceController, item.name, item.handler); err != nil {
 			return err
 		}
 	}
 
-	handlers, err := a.routeRegistrars("book", "user", "auth", "blog", "rbac", "cmdb", "audit", "job", "kube", "release")
+	handlers, err := a.routeRegistrars(
+		"book", "user", "auth", "blog", "rbac", "cmdb", "audit",
+		"pipeline", "kube", "release", "observability",
+	)
 	if err != nil {
 		return err
 	}
 
+	trustedProxies, err := a.cfg.HTTP.TrustedProxyPrefixes()
+	if err != nil {
+		return err
+	}
 	a.engine = router.New(router.Dependencies{
 		Config:          a.cfg,
 		Logger:          a.log,
 		Handlers:        handlers,
-		Audit:           audit.Middleware(auditRecorder),
+		Audit:           audit.Middleware(auditRecorder, audit.NewClientIPResolver(trustedProxies)),
 		Metrics:         metrics.Middleware(),
-		MetricsEndpoint: metrics.Handler(),
-		Tracing:         observability.TraceContextMiddleware(),
+		MetricsEndpoint: gin.WrapH(metrics.Handler()),
 		Ready: func(c *gin.Context) error {
 			sqlDB, err := a.db.DB()
 			if err != nil {
@@ -244,19 +266,15 @@ func (a *App) Migrate(ctx context.Context) error {
 		&rbac.Permission{},
 		&rbac.UserRole{},
 		&rbac.RolePermission{},
+		&rbac.RoleScope{},
 		&cmdb.Host{},
 		&cmdb.AssetChange{},
 		&cmdb.SyncRun{},
 		&cmdb.Credential{},
 		&audit.Event{},
 		&audit.Outbox{},
-		&job.Definition{},
-		&job.Run{},
-		&job.Log{},
-		&kube.Cluster{},
 		&release.Release{},
 		&release.Approval{},
-		&release.DeploymentRecord{},
 	); err != nil {
 		return fmt.Errorf("auto migrate: %w", err)
 	}
@@ -266,13 +284,6 @@ func (a *App) Migrate(ctx context.Context) error {
 	}
 	if err := rbacService.Seed(ctx); err != nil {
 		return fmt.Errorf("seed rbac: %w", err)
-	}
-	jobRepo, err := ioc.GetAs[*job.GormRepository](a.container, ioc.NamespaceDefault, "job.repository")
-	if err != nil {
-		return err
-	}
-	if err := jobRepo.Seed(ctx); err != nil {
-		return fmt.Errorf("seed jobs: %w", err)
 	}
 	a.log.Info("database migration completed")
 	return nil

@@ -1,94 +1,100 @@
-# Vblog Stage 2 Project Design
+# Vblog stage17 管理面：测试质量与性能诊断
 
-这是第二阶段配套代码：在第一阶段 Book API 上补充启动配置校验、数据库连接池释放和可重复的容器交付。业务接口保持不变，重点练习项目设计与运行边界。
+Vblog 是 Go 运维开发课程的管理面。stage17 完整继承 stage16 的 RBAC、CMDB、审计、Release、Pipeline Client、运行概览和前端；本阶段只在真实业务上增加可重复的 Fuzz、Benchmark、Race 与受控 pprof 证据，不新增另一套 Job、Kubernetes 执行器或 DAG。
 
-## 容器运行
+## stage17 增量
 
-```bash
-docker compose up --build
-curl http://127.0.0.1:8081/healthz
-```
+- `FuzzSanitizeJSON` 对任意字节检查合法 JSON、输入所有权、确定性、幂等、独立敏感键合同和输出上限；
+- `BenchmarkSanitizeJSON` 测量真实审计 payload 的递归脱敏成本与分配；
+- 可选 diagnostics Server 使用私有 `ServeMux`、Bearer Token、独立监听地址和 IoC 生命周期；
+- `Makefile` 提供 fmt、test、race、vet、Fuzz、Benchmark 及前端测试/类型检查/构建入口；
+- pprof 默认关闭，Token 只从环境变量/Secret 注入，不进入 JSON 配置和源码。
 
-Compose 内的 API 使用服务名 `mysql:3306` 连接数据库。容器里的 `127.0.0.1` 只代表容器自己，不能用它访问 MySQL 容器。
+## 配置
 
-第六阶段镜像执行的是 Cobra 命令 `vblog server start`。构建时可以注入版本证据：
-
-```bash
-docker build \
-  --build-arg VERSION=v0.6.0 \
-  --build-arg COMMIT="$(git rev-parse --short HEAD)" \
-  --build-arg BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-  -t vblog:stage06 .
-```
-
-## 运行
-
-先准备 MySQL 数据库。可以直接执行项目里的初始化脚本：
-
-```bash
-mysql -uroot -p < scripts/mysql/init.sql
-```
-
-脚本内容等价于下面这些 SQL：
-
-```sql
-CREATE DATABASE IF NOT EXISTS vblog_stage1_book_api
-  DEFAULT CHARACTER SET utf8mb4
-  DEFAULT COLLATE utf8mb4_unicode_ci;
-
-CREATE USER IF NOT EXISTS 'book_api'@'%' IDENTIFIED BY 'book_api_123456';
-CREATE USER IF NOT EXISTS 'book_api'@'127.0.0.1' IDENTIFIED BY 'book_api_123456';
-CREATE USER IF NOT EXISTS 'book_api'@'localhost' IDENTIFIED BY 'book_api_123456';
-GRANT ALL PRIVILEGES ON vblog_stage1_book_api.* TO 'book_api'@'%';
-GRANT ALL PRIVILEGES ON vblog_stage1_book_api.* TO 'book_api'@'127.0.0.1';
-GRANT ALL PRIVILEGES ON vblog_stage1_book_api.* TO 'book_api'@'localhost';
-FLUSH PRIVILEGES;
-```
-
-确认 `configs/config.json` 里的 DSN 与虚拟机 Kubernetes 集群里 MySQL 的 NodePort 一致：
+Vblog 配置 go-pipeline 调用预算，以及服务端 Prometheus 查询地址和单面板预算：
 
 ```json
-"dsn": "book_api:book_api_123456@tcp(10.168.1.101:30306)/vblog_stage1_book_api?charset=utf8mb4&parseTime=True&loc=Local"
+{
+  "pipeline": {
+    "base_url": "http://127.0.0.1:8090",
+    "timeout": "5s"
+  },
+  "observability": {
+    "prometheus_url": "http://127.0.0.1:9090",
+    "query_timeout": "3s"
+  },
+  "diagnostics": {
+    "addr": ""
+  }
+}
 ```
 
-也可以用环境变量覆盖：
+环境变量覆盖：
 
 ```bash
-export BOOK_API_DB_DSN='book_api:book_api_123456@tcp(10.168.1.101:30306)/vblog_stage1_book_api?charset=utf8mb4&parseTime=True&loc=Local'
+export BOOK_API_DB_DSN='book_api:book_api_123456@tcp(127.0.0.1:3306)/vblog_stage1_book_api?charset=utf8mb4&parseTime=True&loc=Local'
+export BOOK_API_PIPELINE_BASE_URL='http://127.0.0.1:8090'
+export BOOK_API_PIPELINE_TIMEOUT='5s'
+export BOOK_API_PROMETHEUS_URL='http://127.0.0.1:9090'
+export BOOK_API_PROMETHEUS_QUERY_TIMEOUT='3s'
 ```
 
-启动项目：
+需要临时采集 pprof 时成对设置；排障结束后删除并重启：
 
 ```bash
-go mod tidy
-go run ./cmd/server -config configs/config.json
+export BOOK_API_DIAGNOSTICS_ADDR='127.0.0.1:6060'
+export BOOK_API_DIAGNOSTICS_TOKEN='replace-with-a-random-secret'
 ```
 
-## 接口
+只设置地址或 Token、Token 少于 16 字节、地址与业务端口重叠都会在启动前失败。
+
+容器内的 `127.0.0.1` 只表示当前容器；若两个服务在同一 Compose 网络，应使用类似 `http://go-pipeline:8090` 的服务地址。Kubernetes mode、kubeconfig 和环境标记配置在 go-pipeline，不进入 Vblog。
+
+## 运行与验证
+
+先按 go-pipeline stage16 README 配置并启动执行控制面与 Worker，再运行 Vblog：
 
 ```bash
-curl http://127.0.0.1:8081/healthz
-curl http://127.0.0.1:8081/api/v1/books
+go run ./cmd/vblog server migrate --config configs/config.json
+go run ./cmd/vblog server start --config configs/config.json
 ```
 
-创建书籍：
+后端检查：
 
 ```bash
-curl -X POST http://127.0.0.1:8081/api/v1/books \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "title": "Go Web Project",
-    "author": "nanchu",
-    "isbn": "978-7-0000-0001-1",
-    "price_cent": 9900,
-    "stock": 10
-  }'
+go test ./...
+go test -race ./...
+go vet ./...
+make fuzz
+make bench
 ```
 
-更新库存：
+前端检查：
 
 ```bash
-curl -X PATCH http://127.0.0.1:8081/api/v1/books/1 \
-  -H 'Content-Type: application/json' \
-  -d '{"stock": 20}'
+cd frontend
+npm ci
+npm test
+npm run build
 ```
+
+登录后可打开 `/admin/releases` 和 `/admin/overview`。发布权限仍由 `release:*` 与环境数据范围控制；运行概览同时在前端路由和后端 Handler 检查 `observability:read`。页面只调用 Vblog 的受控 Overview API，不直接解析 `/metrics`。
+
+## 跨服务合同
+
+Vblog 对浏览器提供：
+
+| 方法 | 路径 | 权限 |
+|---|---|---|
+| `GET` | `/api/v1/releases` | `release:read` |
+| `GET` | `/api/v1/releases/:id` | `release:read` |
+| `POST` | `/api/v1/releases` | `release:apply` |
+| `POST` | `/api/v1/releases/:id/decision` | `release:approve` |
+| `GET` | `/api/v1/observability/overview` | `observability:read` |
+
+批准时 Vblog 调用 go-pipeline 的 `POST /api/v1/release-runs`；详情查询调用 `GET /api/v1/pipeline-runs/:id`。客户端添加由服务端认证结果生成的 `X-User-ID` 和当前 `X-Request-ID`，限制响应体，并把超时、不可用、坏响应和下游业务错误分开处理。
+
+审批事实与执行事实分开保存：Release 的 `submitted` 只表示 Run 已绑定，不表示发布成功；真正结果看 Run 和 RunStep。数据库事务不能包住远程 HTTP 调用，因此 stage15 使用“本地批准已提交 + 稳定外部键重放 + CAS 绑定”的可重试协议。
+
+stage17 不把微基准结果冒充端到端延迟，也不让 pprof 进入业务 Router。Agent、gRPC 和消息消费仍留给后续阶段。

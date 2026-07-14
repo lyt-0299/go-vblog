@@ -4,7 +4,7 @@ COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 BUILD_TIME := $(shell date -u '+%Y-%m-%dT%H:%M:%SZ')
 LDFLAGS := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.buildTime=$(BUILD_TIME)
 
-.PHONY: run test test-race vet cover quality build fmt fmt-check tidy migrate
+.PHONY: run test test-race vet fmt-check fuzz bench frontend-test frontend-typecheck frontend-build quality build fmt tidy migrate
 
 run:
 	go run ./cmd/vblog server start --config configs/config.json
@@ -18,15 +18,26 @@ test-race:
 vet:
 	go vet ./...
 
-cover:
-	go test ./... -coverprofile=coverage.out
-	go tool cover -func=coverage.out
-
 fmt-check:
-	@test -z "$$(gofmt -l $$(find . -name '*.go' -not -path './vendor/*'))" || \
-		(gofmt -l $$(find . -name '*.go' -not -path './vendor/*'); exit 1)
+	@files="$$(gofmt -l $$(find . -name '*.go' -not -path './vendor/*'))"; \
+		test -z "$$files" || (printf '%s\n' "$$files" 'gofmt is required' && exit 1)
 
-quality: fmt-check vet test test-race
+fuzz:
+	go test -run '^$$' -fuzz FuzzSanitizeJSON -fuzztime 5s ./internal/audit
+
+bench:
+	go test -run '^$$' -bench BenchmarkSanitizeJSON -benchmem ./internal/audit
+
+frontend-test:
+	npm --prefix frontend test
+
+frontend-typecheck:
+	npm --prefix frontend run typecheck
+
+frontend-build:
+	npm --prefix frontend run build
+
+quality: fmt-check test vet test-race frontend-test frontend-typecheck frontend-build
 
 build:
 	mkdir -p bin

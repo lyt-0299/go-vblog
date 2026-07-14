@@ -36,6 +36,10 @@ onMounted(loadRoles)
 
 <template>
   <a-card title="角色管理">
+    <template #extra>
+      <!-- 指令只控制入口显示；GET /rbac/roles 仍由后端 Require 再检查。 -->
+      <a-button v-permission="'rbac:role:list'" size="small" :loading="loading" @click="loadRoles">刷新</a-button>
+    </template>
     <a-alert v-if="errorInfo" type="error" :content="errorText">
       <template #action><a-button size="small" @click="loadRoles">重试</a-button></template>
     </a-alert>

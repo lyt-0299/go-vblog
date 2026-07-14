@@ -12,9 +12,12 @@ import {
 } from '@arco-design/web-vue'
 import { login } from '../services/authService.js'
 import { getErrorInfo } from '../services/http.js'
+import { passwordByteLimitRule } from '../utils/passwordValidation.js'
 
 const router = useRouter()
+// route 提供登录前保存的 redirect Query；router 负责成功后的页面跳转。
 const route = useRoute()
+// loading/errorInfo/form 分别保存提交状态、可展示错误和表单输入。
 const loading = ref(false)
 const errorInfo = ref(null)
 const form = reactive({ username: '', password: '' })
@@ -25,7 +28,8 @@ const rules = {
   ],
   password: [
     { required: true, message: '请输入密码' },
-    { minLength: 6, maxLength: 72, message: '密码长度应为 6 到 72 个字符' },
+    { minLength: 6, message: '密码至少需要 6 个字符' },
+    { validator: passwordByteLimitRule },
   ],
 }
 

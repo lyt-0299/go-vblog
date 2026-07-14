@@ -34,6 +34,23 @@ test('concurrent loads share one permission request', async () => {
   assert.equal(access.can('rbac:role:list'), true)
 })
 
+test('ready access state is reused until a forced refresh', async () => {
+  let calls = 0
+  const access = createAccessController({
+    fetchPermissions: async () => {
+      calls += 1
+      return ['rbac:role:list']
+    },
+  })
+
+  await access.load()
+  await access.load()
+  assert.equal(calls, 1)
+
+  await access.load({ force: true })
+  assert.equal(calls, 2)
+})
+
 test('reset prevents a stale response from restoring old account permissions', async () => {
   const pending = deferred()
   const access = createAccessController({ fetchPermissions: () => pending.promise })

@@ -13,6 +13,7 @@ import (
 
 type fakeRepository struct {
 	codes                   []string
+	codesErr                error
 	scopes                  []string
 	scopeErr                error
 	userExists              bool
@@ -28,6 +29,9 @@ type fakeRepository struct {
 }
 
 func (f *fakeRepository) PermissionCodes(context.Context, uint) ([]string, error) {
+	if f.codesErr != nil {
+		return nil, f.codesErr
+	}
 	return append([]string(nil), f.codes...), nil
 }
 func (f *fakeRepository) ScopeValues(context.Context, uint, string) ([]string, error) {
@@ -78,6 +82,25 @@ func TestHasPermission(t *testing.T) {
 	}
 	allowed, err = service.HasPermission(context.Background(), 7, "rbac:role:create")
 	if err != nil || allowed {
+		t.Fatalf("allowed=%v error=%v", allowed, err)
+	}
+
+	service = NewService(&fakeRepository{codes: []string{"*"}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	allowed, err = service.HasPermission(context.Background(), 7, "rbac:role:list")
+	if err != nil || allowed {
+		t.Fatalf("unregistered wildcard allowed=%v error=%v", allowed, err)
+	}
+}
+
+func TestPermissionDependencyFailureIsNotARegularDenial(t *testing.T) {
+	service := NewService(
+		&fakeRepository{codesErr: errors.New("database down")},
+		slog.New(slog.NewTextHandler(io.Discard, nil)),
+	)
+
+	allowed, err := service.HasPermission(context.Background(), 7, PermissionRBACRoleList)
+	appErr, ok := apperror.From(err)
+	if allowed || !ok || appErr.HTTPStatus != http.StatusInternalServerError {
 		t.Fatalf("allowed=%v error=%v", allowed, err)
 	}
 }

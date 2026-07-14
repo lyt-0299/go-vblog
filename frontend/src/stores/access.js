@@ -22,6 +22,8 @@ export function createAccessController({
   function load({ force = false } = {}) {
     // 多个组件同时加载权限时共享同一个 Promise，让每个 await 都等待真实请求结束。
     if (loadingPromise && !force) return loadingPromise
+    // Router 已取得可信快照时，Layout 再次初始化不应重复请求。
+    if (state.status === 'ready' && !force) return Promise.resolve()
 
     const generation = ++requestGeneration
     state.status = 'loading'

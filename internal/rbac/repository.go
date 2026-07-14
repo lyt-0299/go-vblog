@@ -16,18 +16,52 @@ var (
 
 type Repository interface {
 	PermissionCodes(context.Context, uint) ([]string, error)
+	ScopeValues(context.Context, uint, string) ([]string, error)
+	UserExists(context.Context, uint) (bool, error)
+	MissingRoleIDs(context.Context, []uint) ([]uint, error)
+	MissingPermissionIDs(context.Context, []uint) ([]uint, error)
 	ListRoles(context.Context) ([]Role, error)
 	ListPermissions(context.Context) ([]Permission, error)
 	CreateRole(context.Context, *Role, []uint) error
 	ReplaceRolePermissions(context.Context, uint, []uint) error
+	ReplaceRoleScopes(context.Context, uint, string, []string) error
 	ReplaceUserRoles(context.Context, uint, []uint) error
 	Seed(context.Context, []Permission, []Role) error
 	BootstrapFirstAdmin(context.Context) error
 }
 
+func (r *GormRepository) ScopeValues(ctx context.Context, userID uint, resource string) ([]string, error) {
+	var values []string
+	// [第三方包 GORM] 从用户角色联到 role_scopes；Distinct 避免多个角色重复授予同一范围。
+	err := r.db.WithContext(ctx).
+		Table("role_scopes AS rs").
+		Distinct("rs.value").
+		Joins("JOIN user_roles ur ON ur.role_id = rs.role_id").
+		Where("ur.user_id = ? AND rs.resource = ?", userID, resource).
+		Order("rs.value ASC").
+		Pluck("rs.value", &values).
+		Error
+	return values, err
+}
+
 type GormRepository struct{ db *gorm.DB }
 
 func NewGormRepository(db *gorm.DB) *GormRepository { return &GormRepository{db: db} }
+
+func (r *GormRepository) UserExists(ctx context.Context, userID uint) (bool, error) {
+	var count int64
+	// users 属于前置阶段的表；这里只确认 user_roles 的目标 ID 存在，不读取密码等用户数据。
+	err := r.db.WithContext(ctx).Table("users").Where("id = ?", userID).Count(&count).Error
+	return count > 0, err
+}
+
+func (r *GormRepository) MissingRoleIDs(ctx context.Context, roleIDs []uint) ([]uint, error) {
+	return missingModelIDs(r.db.WithContext(ctx), &Role{}, roleIDs)
+}
+
+func (r *GormRepository) MissingPermissionIDs(ctx context.Context, permissionIDs []uint) ([]uint, error) {
+	return missingModelIDs(r.db.WithContext(ctx), &Permission{}, permissionIDs)
+}
 
 func (r *GormRepository) PermissionCodes(ctx context.Context, userID uint) ([]string, error) {
 	var codes []string
@@ -81,6 +115,29 @@ func (r *GormRepository) ReplaceRolePermissions(ctx context.Context, roleID uint
 	})
 }
 
+func (r *GormRepository) ReplaceRoleScopes(ctx context.Context, roleID uint, resource string, values []string) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var count int64
+		// 先确认角色存在，避免给不存在的 role_id 写入孤儿范围。
+		if err := tx.Model(&Role{}).Where("id = ?", roleID).Count(&count).Error; err != nil {
+			return err
+		}
+		if count == 0 {
+			return ErrRoleNotFound
+		}
+		if err := tx.Where("role_id = ? AND resource = ?", roleID, resource).Delete(&RoleScope{}).Error; err != nil {
+			return err
+		}
+		for _, value := range values {
+			// values 已由 Service 清洗去重；事务保证旧范围删除和新范围插入一起提交。
+			if err := tx.Create(&RoleScope{RoleID: roleID, Resource: resource, Value: value}).Error; err != nil {
+				return fmt.Errorf("bind scope %s=%s: %w", resource, value, err)
+			}
+		}
+		return nil
+	})
+}
+
 func replaceRolePermissions(tx *gorm.DB, roleID uint, permissionIDs []uint) error {
 	if err := tx.Where("role_id = ?", roleID).Delete(&RolePermission{}).Error; err != nil {
 		return err
@@ -127,7 +184,18 @@ func (r *GormRepository) Seed(ctx context.Context, permissions []Permission, rol
 		if err := tx.Model(&Permission{}).Pluck("id", &ids).Error; err != nil {
 			return err
 		}
-		return replaceRolePermissions(tx, admin.ID, ids)
+		if err := replaceRolePermissions(tx, admin.ID, ids); err != nil {
+			return err
+		}
+		// admin 的通配范围让课程初始管理员能访问所有环境和集群；普通角色必须显式绑定。
+		for _, resource := range []string{"environment", "cluster"} {
+			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&RoleScope{
+				RoleID: admin.ID, Resource: resource, Value: "*",
+			}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 
@@ -163,4 +231,28 @@ func uniqueIDs(values []uint) []uint {
 		items = append(items, value)
 	}
 	return items
+}
+
+func missingModelIDs(db *gorm.DB, model any, values []uint) ([]uint, error) {
+	values = uniqueIDs(values)
+	if len(values) == 0 {
+		return []uint{}, nil
+	}
+
+	var existing []uint
+	if err := db.Model(model).Where("id IN ?", values).Pluck("id", &existing).Error; err != nil {
+		return nil, err
+	}
+	existingSet := make(map[uint]struct{}, len(existing))
+	for _, id := range existing {
+		existingSet[id] = struct{}{}
+	}
+
+	missing := make([]uint, 0)
+	for _, id := range values {
+		if _, ok := existingSet[id]; !ok {
+			missing = append(missing, id)
+		}
+	}
+	return missing, nil
 }

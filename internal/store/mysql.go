@@ -20,7 +20,10 @@ func OpenMySQL(ctx context.Context, dbCfg config.DatabaseConfig, log *slog.Logge
 		return nil, fmt.Errorf("mysql dsn is empty")
 	}
 
-	db, err := gorm.Open(mysql.Open(dbCfg.DSN), &gorm.Config{})
+	// TranslateError 把 MySQL 1062 等方言错误翻译为 GORM 的稳定错误。
+	// 上层才能用 errors.Is(err, gorm.ErrDuplicatedKey) 稳定返回 409，
+	// 而不是依赖 MySQL 驱动的错误文字或数字类型。
+	db, err := gorm.Open(mysql.Open(dbCfg.DSN), &gorm.Config{TranslateError: true})
 	if err != nil {
 		return nil, fmt.Errorf("open mysql: %w", err)
 	}

@@ -187,6 +187,7 @@ func (a *App) Migrate(ctx context.Context) error {
 		&rbac.Permission{},
 		&rbac.UserRole{},
 		&rbac.RolePermission{},
+		&rbac.RoleScope{},
 		&cmdb.Host{},
 		&cmdb.AssetChange{},
 		&cmdb.SyncRun{},

@@ -18,9 +18,8 @@ import (
 	"vblog-stage1-book-api/internal/cmdb"
 	"vblog-stage1-book-api/internal/config"
 	"vblog-stage1-book-api/internal/ioc"
-	"vblog-stage1-book-api/internal/job"
-	"vblog-stage1-book-api/internal/kube"
 	"vblog-stage1-book-api/internal/middleware"
+	"vblog-stage1-book-api/internal/pipeline"
 	"vblog-stage1-book-api/internal/pkg/logger"
 	"vblog-stage1-book-api/internal/rbac"
 	"vblog-stage1-book-api/internal/router"
@@ -119,29 +118,13 @@ func (a *App) registerDependencies() error {
 	if err := a.container.Register(ioc.NamespaceDefault, "audit.recorder", auditRecorder); err != nil {
 		return err
 	}
-	jobRepo := job.NewGormRepository(a.db)
-	jobService := job.NewService(jobRepo)
-	jobRegistry := job.NewRegistry()
-	if err := jobRegistry.Register("http_probe", job.NewHTTPProbeExecutor()); err != nil {
+	pipelineClient, err := pipeline.NewClient(a.cfg.Pipeline.BaseURL, a.cfg.Pipeline.TimeoutDuration())
+	if err != nil {
+		return fmt.Errorf("create pipeline client: %w", err)
+	}
+	if err := a.container.Register(ioc.NamespaceDefault, "pipeline.client", pipelineClient); err != nil {
 		return err
 	}
-	jobWorkers := job.NewWorkerPool(jobRepo, jobRegistry, a.log, a.cfg.App.Name, 2)
-	if err := a.container.Register(ioc.NamespaceDefault, "job.repository", jobRepo); err != nil {
-		return err
-	}
-	if err := a.container.Register(ioc.NamespaceDefault, "job.service", jobService); err != nil {
-		return err
-	}
-	if err := a.container.Register(ioc.NamespaceDefault, "job.workers", jobWorkers); err != nil {
-		return err
-	}
-	clusterRepo := kube.NewGormClusterRepository(a.db)
-	kubeFactory := kube.NewClientFactory(clusterRepo, kube.EnvCredentialProvider{})
-	kubeService := kube.NewService(kubeFactory)
-	if err := a.container.Register(ioc.NamespaceDefault, "kube.service", kubeService); err != nil {
-		return err
-	}
-
 	bookHandler := book.NewHandler(bookService)
 	userHandler := user.NewHandler(userService)
 	authRequired := middleware.Auth(authService)
@@ -149,9 +132,9 @@ func (a *App) registerDependencies() error {
 	blogHandler := blog.NewHandler(blogService, authRequired)
 	rbacHandler := rbac.NewHandler(rbacService, authRequired)
 	cmdbHandler := cmdb.NewHandler(cmdbService, authRequired, rbacService)
-	auditHandler := audit.NewHandler(auditRepo, authRequired, rbacService)
-	jobHandler := job.NewHandler(jobService, authRequired, rbacService)
-	kubeHandler := kube.NewHandler(kubeService, authRequired, rbacService)
+	auditHandler := audit.NewHandler(auditRepo, authRequired, rbacService, a.log)
+	pipelineHandler := pipeline.NewHandler(pipelineClient, authRequired, rbacService, a.log)
+	kubeHandler := pipeline.NewKubeHandler(pipelineClient, authRequired, rbacService, a.log)
 	for _, item := range []struct {
 		name    string
 		handler any
@@ -163,24 +146,28 @@ func (a *App) registerDependencies() error {
 		{name: "rbac", handler: rbacHandler},
 		{name: "cmdb", handler: cmdbHandler},
 		{name: "audit", handler: auditHandler},
-		{name: "job", handler: jobHandler},
 		{name: "kube", handler: kubeHandler},
+		{name: "pipeline", handler: pipelineHandler},
 	} {
 		if err := a.container.Register(ioc.NamespaceController, item.name, item.handler); err != nil {
 			return err
 		}
 	}
 
-	handlers, err := a.routeRegistrars("book", "user", "auth", "blog", "rbac", "cmdb", "audit", "job", "kube")
+	handlers, err := a.routeRegistrars("book", "user", "auth", "blog", "rbac", "cmdb", "audit", "pipeline", "kube")
 	if err != nil {
 		return err
 	}
 
+	trustedProxies, err := a.cfg.HTTP.TrustedProxyPrefixes()
+	if err != nil {
+		return err
+	}
 	a.engine = router.New(router.Dependencies{
 		Config:   a.cfg,
 		Logger:   a.log,
 		Handlers: handlers,
-		Audit:    audit.Middleware(auditRecorder),
+		Audit:    audit.Middleware(auditRecorder, audit.NewClientIPResolver(trustedProxies)),
 	})
 	return a.container.Register(ioc.NamespaceAPI, "http.engine", a.engine)
 }
@@ -215,16 +202,13 @@ func (a *App) Migrate(ctx context.Context) error {
 		&rbac.Permission{},
 		&rbac.UserRole{},
 		&rbac.RolePermission{},
+		&rbac.RoleScope{},
 		&cmdb.Host{},
 		&cmdb.AssetChange{},
 		&cmdb.SyncRun{},
 		&cmdb.Credential{},
 		&audit.Event{},
 		&audit.Outbox{},
-		&job.Definition{},
-		&job.Run{},
-		&job.Log{},
-		&kube.Cluster{},
 	); err != nil {
 		return fmt.Errorf("auto migrate: %w", err)
 	}
@@ -234,13 +218,6 @@ func (a *App) Migrate(ctx context.Context) error {
 	}
 	if err := rbacService.Seed(ctx); err != nil {
 		return fmt.Errorf("seed rbac: %w", err)
-	}
-	jobRepo, err := ioc.GetAs[*job.GormRepository](a.container, ioc.NamespaceDefault, "job.repository")
-	if err != nil {
-		return err
-	}
-	if err := jobRepo.Seed(ctx); err != nil {
-		return fmt.Errorf("seed jobs: %w", err)
 	}
 	a.log.Info("database migration completed")
 	return nil

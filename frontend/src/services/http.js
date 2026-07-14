@@ -4,12 +4,14 @@ const ACCESS_TOKEN_KEY = 'access_token'
 const REFRESH_TOKEN_KEY = 'refresh_token'
 
 export const http = axios.create({
+  // http 是业务 AxiosInstance；登录、profile、blogs 和 logout 都复用它。
   baseURL: '/api/v1',
   timeout: 10000,
   headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
 })
 
 const refreshClient = axios.create({
+  // refreshClient 不安装业务响应拦截器，避免 refresh 401 再次触发 refresh。
   baseURL: '/api/v1',
   timeout: 10000,
   headers: { Accept: 'application/json', 'Content-Type': 'application/json' },

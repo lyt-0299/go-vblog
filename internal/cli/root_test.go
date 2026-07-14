@@ -2,8 +2,13 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"vblog-stage1-book-api/internal/doctor"
 )
 
 func TestVersionCommands(t *testing.T) {
@@ -37,6 +42,40 @@ func TestVersionCommands(t *testing.T) {
 	}
 }
 
+func TestDoctorOfflineWritesOneHealthyJSONDocument(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "config.json")
+	data, err := os.ReadFile("../../configs/config.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	command := NewRootCommand(VersionInfo{})
+	var stdout bytes.Buffer
+	command.SetOut(&stdout)
+	command.SetArgs([]string{"--config", configPath, "doctor", "--offline"})
+	if err := command.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	var report doctor.Report
+	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
+		t.Fatalf("stdout is not one JSON document: %v output=%q", err, stdout.String())
+	}
+	if !report.Healthy() || len(report.Checks) != 1 || report.Checks[0].Name != "configuration" {
+		t.Fatalf("report=%#v", report)
+	}
+}
+
+func TestDoctorRejectsConflictingModesBeforeIO(t *testing.T) {
+	command := NewRootCommand(VersionInfo{})
+	command.SetArgs([]string{"doctor", "--offline", "--ready-url", "http://127.0.0.1/readyz"})
+	err := command.Execute()
+	if err == nil || !strings.Contains(err.Error(), "cannot be used together") {
+		t.Fatalf("error=%v", err)
+	}
+}
+
 func TestStartCommandReportsConfigErrorBeforeOpeningDatabase(t *testing.T) {
 	command := NewRootCommand(VersionInfo{})
 	command.SetArgs([]string{"server", "start", "--config", "testdata/missing.json"})
@@ -47,20 +86,5 @@ func TestStartCommandReportsConfigErrorBeforeOpeningDatabase(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "read config") {
 		t.Fatalf("expected config error, got %v", err)
-	}
-}
-
-func TestDoctorReportsConfigFailure(t *testing.T) {
-	command := NewRootCommand(VersionInfo{})
-	var output bytes.Buffer
-	command.SetOut(&output)
-	command.SetArgs([]string{"doctor", "--config", "testdata/missing.json"})
-
-	err := command.Execute()
-	if err == nil || !strings.Contains(err.Error(), "doctor checks failed") {
-		t.Fatalf("error = %v", err)
-	}
-	if !strings.Contains(output.String(), `"name": "config"`) || !strings.Contains(output.String(), `"ok": false`) {
-		t.Fatalf("doctor output = %s", output.String())
 	}
 }

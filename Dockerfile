@@ -14,7 +14,8 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath \
   -o /out/vblog ./cmd/vblog
 
 FROM alpine:3.22
-RUN addgroup -S vblog && adduser -S -G vblog vblog
+RUN apk add --no-cache ca-certificates tzdata \
+  && addgroup -S vblog && adduser -S -G vblog vblog
 WORKDIR /app
 COPY --from=builder /out/vblog /usr/local/bin/vblog
 COPY configs/config.json /app/configs/config.json
@@ -22,6 +23,6 @@ COPY configs/config.json /app/configs/config.json
 USER vblog
 EXPOSE 8081
 HEALTHCHECK --interval=15s --timeout=3s --retries=3 \
-  CMD wget -q -O - http://127.0.0.1:8081/healthz || exit 1
+  CMD wget -q -O - http://127.0.0.1:8081/readyz || exit 1
 ENTRYPOINT ["/usr/local/bin/vblog"]
 CMD ["--config", "/app/configs/config.json", "server", "start"]

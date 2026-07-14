@@ -18,28 +18,31 @@ const items = ref([])
 const total = ref(0)
 const loading = ref(false)
 const errorMessage = ref('')
+let requestSequence = 0
 const columns = [
   { title: '主机名', dataIndex: 'hostname' },
-  { title: 'IP', dataIndex: 'ip' },
+  { title: '内网 IP', dataIndex: 'private_ip' },
+  { title: '公网 IP', dataIndex: 'public_ip' },
   { title: '环境', dataIndex: 'environment' },
   { title: '状态', dataIndex: 'status' },
   { title: '版本', dataIndex: 'version' },
 ]
 
 async function load() {
+  const current = ++requestSequence
   loading.value = true
   errorMessage.value = ''
   try {
-    // cmdbService 会取消上一次列表请求，避免慢响应覆盖新筛选结果。
+    // Abort 节省旧请求资源；sequence 继续阻止旧 Promise 的回调覆盖新状态。
     const result = await listHosts({ ...query, keyword: query.keyword.trim() })
+    if (current !== requestSequence) return
     items.value = result.items || []
     total.value = result.total || 0
   } catch (error) {
-    if (error?.name !== 'CanceledError' && error?.code !== 'ERR_CANCELED') {
-      errorMessage.value = error?.message || '加载主机失败'
-    }
+    if (current !== requestSequence || error?.name === 'CanceledError' || error?.code === 'ERR_CANCELED') return
+    errorMessage.value = error?.message || '加载主机失败'
   } finally {
-    loading.value = false
+    if (current === requestSequence) loading.value = false
   }
 }
 
@@ -54,7 +57,10 @@ function changePage(page) {
 }
 
 onMounted(load)
-onBeforeUnmount(cancelHostList)
+onBeforeUnmount(() => {
+  requestSequence += 1
+  cancelHostList()
+})
 </script>
 
 <template>

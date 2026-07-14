@@ -3,15 +3,18 @@ package cli
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 
 	"vblog-stage1-book-api/internal/app"
 	"vblog-stage1-book-api/internal/config"
 	"vblog-stage1-book-api/internal/doctor"
+	"vblog-stage1-book-api/internal/migrate"
 )
 
 type VersionInfo struct {
@@ -38,30 +41,6 @@ func NewRootCommand(info VersionInfo) *cobra.Command {
 	root.AddCommand(newServerCommand(&configPath, info))
 	root.AddCommand(newDoctorCommand(&configPath))
 	return root
-}
-
-func newDoctorCommand(configPath *string) *cobra.Command {
-	var readyURL string
-	command := &cobra.Command{
-		Use:   "doctor",
-		Short: "validate local configuration and optional readiness endpoint",
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			checks := []doctor.Check{doctor.ConfigCheck{Path: *configPath}}
-			if readyURL != "" {
-				checks = append(checks, doctor.HTTPCheck{URL: readyURL})
-			}
-			results := doctor.New(checks...).Run(cmd.Context())
-			if err := doctor.WriteJSON(cmd.OutOrStdout(), results); err != nil {
-				return fmt.Errorf("write doctor report: %w", err)
-			}
-			if !doctor.AllOK(results) {
-				return fmt.Errorf("one or more doctor checks failed")
-			}
-			return nil
-		},
-	}
-	command.Flags().StringVar(&readyURL, "ready-url", "", "optional readiness URL to probe")
-	return command
 }
 
 func newVersionCommand(info VersionInfo) *cobra.Command {
@@ -103,12 +82,6 @@ func newStartCommand(configPath *string) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if cfg.Database.AutoMigrate {
-				if err := application.Migrate(signalCtx); err != nil {
-					_ = application.Close(context.Background())
-					return err
-				}
-			}
 			return application.Run(signalCtx)
 		},
 	}
@@ -133,12 +106,53 @@ func newMigrateCommand(configPath *string) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			application, err := app.New(cmd.Context(), cfg)
+			return migrate.Run(cmd.Context(), cfg)
+		},
+	}
+}
+
+func newDoctorCommand(configPath *string) *cobra.Command {
+	var (
+		offline  bool
+		readyURL string
+		timeout  time.Duration
+	)
+	command := &cobra.Command{
+		Use:   "doctor",
+		Short: "check delivery prerequisites and print a JSON report",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if timeout <= 0 {
+				return fmt.Errorf("doctor timeout must be positive")
+			}
+			if offline && readyURL != "" {
+				return fmt.Errorf("--offline and --ready-url cannot be used together")
+			}
+			cfg, err := config.Load(*configPath)
 			if err != nil {
 				return err
 			}
-			defer func() { _ = application.Close(context.Background()) }()
-			return application.Migrate(cmd.Context())
+
+			checks := []doctor.Check{doctor.ConfigCheck{Config: cfg}}
+			if !offline {
+				checks = append(checks, doctor.DatabaseCheck{Config: cfg.Database})
+				if readyURL != "" {
+					checks = append(checks, doctor.HTTPCheck{URL: readyURL, Client: &http.Client{}})
+				}
+			}
+			ctx, cancel := context.WithTimeout(cmd.Context(), timeout)
+			defer cancel()
+			report := doctor.New(3*time.Second, checks...).Run(ctx)
+			if err := doctor.WriteJSON(cmd.OutOrStdout(), report); err != nil {
+				return fmt.Errorf("write doctor report: %w", err)
+			}
+			if !report.Healthy() {
+				return doctor.ErrUnhealthy
+			}
+			return nil
 		},
 	}
+	command.Flags().BoolVar(&offline, "offline", false, "validate configuration without contacting dependencies")
+	command.Flags().StringVar(&readyURL, "ready-url", "", "optional absolute HTTP readiness URL")
+	command.Flags().DurationVar(&timeout, "timeout", 8*time.Second, "total Doctor budget")
+	return command
 }

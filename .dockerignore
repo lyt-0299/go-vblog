@@ -1,6 +1,9 @@
 .git
 .gitignore
+.env
+bin
 frontend
 data
+*.db
 *.log
 coverage.out

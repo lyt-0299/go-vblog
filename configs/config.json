@@ -7,7 +7,8 @@
     "addr": ":8081",
     "read_timeout": "5s",
     "write_timeout": "10s",
-    "idle_timeout": "60s"
+    "idle_timeout": "60s",
+    "trusted_proxy_cidrs": []
   },
   "log": {
     "level": "debug",
@@ -15,11 +16,22 @@
   },
   "database": {
     "driver": "mysql",
-    "dsn": "book_api:book_api_123456@tcp(10.168.1.101:30306)/vblog_stage1_book_api?charset=utf8mb4&parseTime=True&loc=Local",
-    "auto_migrate": true,
+    "dsn": "book_api:change-me@tcp(127.0.0.1:3306)/vblog_stage1_book_api?charset=utf8mb4&parseTime=True&loc=Local",
+    "auto_migrate": false,
     "max_open_conns": 25,
     "max_idle_conns": 10,
     "conn_max_lifetime": "30m",
     "conn_max_idle_time": "10m"
+  },
+  "pipeline": {
+    "base_url": "http://127.0.0.1:8090",
+    "timeout": "5s"
+  },
+  "observability": {
+    "prometheus_url": "http://127.0.0.1:9090",
+    "query_timeout": "3s"
+  },
+  "diagnostics": {
+    "addr": ""
   }
 }

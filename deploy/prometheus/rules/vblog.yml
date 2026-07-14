@@ -1,24 +1,55 @@
 groups:
-  - name: vblog-recording
+  - name: operations-recording
+    interval: 30s
     rules:
-      - record: vblog:http_request_error_ratio5m
-        expr: sum(rate(vblog_http_requests_total{status=~"5.."}[5m])) / clamp_min(sum(rate(vblog_http_requests_total[5m])), 1e-9)
-      - record: vblog:http_request_p95_seconds5m
-        expr: histogram_quantile(0.95, sum by (le, route) (rate(vblog_http_request_duration_seconds_bucket[5m])))
-  - name: vblog-alerts
+      - record: vblog:http_error_ratio:rate5m
+        expr: |
+          sum(rate(vblog_http_requests_total{status=~"5.."}[5m]))
+          / clamp_min(sum(rate(vblog_http_requests_total[5m])), 1e-9)
+      - record: vblog:http_p95_seconds:rate5m
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le) (rate(vblog_http_request_duration_seconds_bucket[5m]))
+          )
+      - record: go_pipeline:http_error_ratio:rate5m
+        expr: |
+          sum(rate(go_pipeline_http_requests_total{status_class="5xx"}[5m]))
+          / clamp_min(sum(rate(go_pipeline_http_requests_total[5m])), 1e-9)
+
+  - name: operations-alerts
     rules:
       - alert: VblogHighHTTPErrorRatio
-        expr: vblog:http_request_error_ratio5m > 0.05
+        expr: vblog:http_error_ratio:rate5m > 0.05
         for: 10m
         labels:
           severity: warning
         annotations:
           summary: Vblog 5xx ratio is above 5%
-          runbook: https://example.invalid/runbooks/vblog-http-errors
+          runbook: /runbooks/vblog-high-http-error-ratio
+
+      - alert: PipelineHighHTTPErrorRatio
+        expr: go_pipeline:http_error_ratio:rate5m > 0.05
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: go-pipeline 5xx ratio is above 5%
+          runbook: /runbooks/go-pipeline-high-http-error-ratio
+
       - alert: VblogAuditEventsDropped
-        expr: delta(vblog_audit_dropped[5m]) > 0
+        expr: increase(vblog_audit_dropped_total[5m]) > 0
         labels:
           severity: critical
         annotations:
-          summary: Vblog audit queue dropped events in the last 5 minutes
-          runbook: https://example.invalid/runbooks/vblog-audit-dropped
+          summary: Vblog audit queue dropped events
+          runbook: /runbooks/vblog-audit-dropped
+
+      - alert: VblogBusinessMetricsStale
+        expr: vblog_business_metrics_last_success_unixtime == 0 or (time() - max(vblog_business_metrics_last_success_unixtime) > 60)
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Vblog release metrics have not refreshed successfully
+          runbook: /runbooks/vblog-business-metrics-stale

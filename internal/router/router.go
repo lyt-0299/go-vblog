@@ -22,7 +22,6 @@ type Dependencies struct {
 	Audit           gin.HandlerFunc
 	Metrics         gin.HandlerFunc
 	MetricsEndpoint gin.HandlerFunc
-	Tracing         gin.HandlerFunc
 	Ready           func(*gin.Context) error
 }
 
@@ -34,28 +33,28 @@ func New(deps Dependencies) *gin.Engine {
 
 	// 创建 Gin Engine。它是整个 HTTP 服务的路由入口。
 	r := gin.New()
-
-	// Recovery 防止某个 Handler panic 后整个服务直接崩溃。
-	r.Use(gin.Recovery())
+	// 禁用 Gin 默认的“信任全部代理”。审计模块使用显式 CIDR 解析器处理转发链。
+	_ = r.SetTrustedProxies(nil)
 
 	// RequestID 给每个请求生成追踪 ID，方便排查日志。
 	r.Use(middleware.RequestID())
-	if deps.Tracing != nil {
-		r.Use(deps.Tracing)
-	}
 
 	// AccessLog 记录 method/path/status/latency 等访问日志。
 	r.Use(middleware.AccessLog(deps.Logger))
 
-	// ErrorHandler 统一处理 Handler 里 c.Error(...) 记录的错误。
-	r.Use(middleware.ErrorHandler(deps.Logger))
-	if deps.Metrics != nil {
-		r.Use(deps.Metrics)
-	}
 	if deps.Audit != nil {
-		// 审计中间件在 c.Next 返回后读取最终 HTTP 状态和错误。
+		// Audit 同时包在 Recovery 和 ErrorHandler 外层。下游 panic 先由 Recovery 写成 500，
+		// 普通错误先由 ErrorHandler 写成 4xx/5xx，Audit 返回时都能读取最终状态。
 		r.Use(deps.Audit)
 	}
+	if deps.Metrics != nil {
+		// Metrics 也必须位于 Recovery 和 ErrorHandler 外层，才能读取最终 4xx/5xx。
+		r.Use(deps.Metrics)
+	}
+	// Recovery 必须位于 Audit/Metrics 内层，否则 panic 展开外层栈帧后才被恢复，会漏记。
+	r.Use(gin.Recovery())
+	// ErrorHandler 统一处理 Handler 里 c.Error(...) 记录的错误。
+	r.Use(middleware.ErrorHandler(deps.Logger))
 
 	// 健康检查接口：只确认服务进程可用，不访问数据库。
 	r.GET("/healthz", func(c *gin.Context) {

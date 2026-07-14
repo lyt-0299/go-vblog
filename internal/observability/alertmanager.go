@@ -2,6 +2,7 @@ package observability
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -11,8 +12,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-
-	"crypto/sha256"
 )
 
 const maxAlertsPerDelivery = 200

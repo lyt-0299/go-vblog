@@ -3,64 +3,67 @@ package release
 import (
 	"fmt"
 	"time"
+
+	"vblog-stage1-book-api/internal/pipeline"
 )
 
 const (
 	StatusPendingApproval = "pending_approval"
 	StatusApproved        = "approved"
-	StatusDeploying       = "deploying"
-	StatusSuccess         = "success"
-	StatusFailed          = "failed"
+	StatusSubmitted       = "submitted"
 	StatusRejected        = "rejected"
-	StatusRollingBack     = "rolling_back"
-	StatusRolledBack      = "rolled_back"
 )
 
 type Release struct {
 	ID            uint      `gorm:"primaryKey" json:"id"`
 	ApplicationID uint      `gorm:"not null;index" json:"application_id"`
-	Environment   string    `gorm:"size:32;not null;index:idx_active_release" json:"environment"`
-	ClusterID     uint      `gorm:"not null" json:"cluster_id"`
-	Namespace     string    `gorm:"size:128;not null" json:"namespace"`
-	Deployment    string    `gorm:"size:128;not null" json:"deployment"`
-	Container     string    `gorm:"size:128;not null" json:"container"`
+	Environment   string    `gorm:"size:32;not null;index" json:"environment"`
+	Namespace     string    `gorm:"size:63;not null" json:"namespace"`
+	Deployment    string    `gorm:"size:253;not null" json:"deployment"`
+	Container     string    `gorm:"size:63;not null" json:"container"`
 	GitCommit     string    `gorm:"size:64;not null" json:"git_commit"`
-	Image         string    `gorm:"size:255;not null" json:"image"`
-	ImageDigest   string    `gorm:"size:128;not null" json:"image_digest"`
-	PreviousImage string    `gorm:"size:255;not null;default:''" json:"previous_image"`
+	Image         string    `gorm:"size:512;not null" json:"image"`
 	ApplicantID   uint      `gorm:"not null;index" json:"applicant_id"`
-	Status        string    `gorm:"size:32;not null;index:idx_active_release" json:"status"`
-	JobRunID      uint      `gorm:"not null;default:0;index" json:"job_run_id"`
-	Failure       string    `gorm:"size:1024;not null;default:''" json:"failure"`
-	CreatedAt     time.Time `json:"created_at"`
+	Status        string    `gorm:"size:32;not null;index" json:"status"`
+	PipelineRunID *uint     `gorm:"uniqueIndex" json:"pipeline_run_id,omitempty"`
+	CreatedAt     time.Time `gorm:"index" json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at"`
 }
+
 type Approval struct {
 	ID         uint      `gorm:"primaryKey" json:"id"`
-	ReleaseID  uint      `gorm:"not null;index" json:"release_id"`
+	ReleaseID  uint      `gorm:"not null;uniqueIndex" json:"release_id"`
 	ApproverID uint      `gorm:"not null;index" json:"approver_id"`
-	Decision   string    `gorm:"size:32;not null" json:"decision"`
+	Decision   string    `gorm:"size:16;not null" json:"decision"`
 	Comment    string    `gorm:"size:512;not null;default:''" json:"comment"`
 	CreatedAt  time.Time `json:"created_at"`
 }
-type DeploymentRecord struct {
-	ID              uint      `gorm:"primaryKey" json:"id"`
-	ReleaseID       uint      `gorm:"not null;index" json:"release_id"`
-	ClusterID       uint      `gorm:"not null" json:"cluster_id"`
-	Namespace       string    `gorm:"size:128;not null" json:"namespace"`
-	Deployment      string    `gorm:"size:128;not null" json:"deployment"`
-	Container       string    `gorm:"size:128;not null" json:"container"`
-	OldImage        string    `gorm:"size:255;not null;default:''" json:"old_image"`
-	NewImage        string    `gorm:"size:255;not null" json:"new_image"`
-	ResourceVersion string    `gorm:"size:64;not null;default:''" json:"resource_version"`
-	CreatedAt       time.Time `json:"created_at"`
+
+type Detail struct {
+	Release  Release       `json:"release"`
+	Approval *Approval     `json:"approval,omitempty"`
+	Run      *pipeline.Run `json:"run,omitempty"`
 }
 
-var transitions = map[string]map[string]struct{}{StatusPendingApproval: {StatusApproved: {}, StatusRejected: {}}, StatusApproved: {StatusDeploying: {}}, StatusDeploying: {StatusSuccess: {}, StatusFailed: {}}, StatusFailed: {StatusDeploying: {}, StatusRollingBack: {}}, StatusSuccess: {StatusRollingBack: {}}, StatusRollingBack: {StatusRolledBack: {}, StatusFailed: {}}}
+type Page struct {
+	Items    []Release `json:"items"`
+	Total    int64     `json:"total"`
+	Page     int       `json:"page"`
+	PageSize int       `json:"page_size"`
+}
 
-func ValidateTransition(from, to string) error {
-	if _, ok := transitions[from][to]; !ok {
-		return fmt.Errorf("invalid release transition %s -> %s", from, to)
+var releaseTransitions = map[string]map[string]struct{}{
+	StatusPendingApproval: {StatusApproved: {}, StatusRejected: {}},
+	StatusApproved:        {StatusSubmitted: {}},
+}
+
+func ValidateTransition(from string, to string) error {
+	next, exists := releaseTransitions[from]
+	if !exists {
+		return fmt.Errorf("%w: terminal or unknown release state %q", ErrConflict, from)
+	}
+	if _, allowed := next[to]; !allowed {
+		return fmt.Errorf("%w: invalid release transition %s -> %s", ErrConflict, from, to)
 	}
 	return nil
 }

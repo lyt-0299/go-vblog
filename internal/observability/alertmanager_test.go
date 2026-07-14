@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 type fakeAlertSink struct{ events []AlertEvent }
@@ -13,6 +14,21 @@ type fakeAlertSink struct{ events []AlertEvent }
 func (f *fakeAlertSink) UpsertAlert(_ context.Context, event AlertEvent) (bool, error) {
 	f.events = append(f.events, event)
 	return false, nil
+}
+
+func TestStableAlertFingerprintIgnoresMapIterationOrder(t *testing.T) {
+	startedAt := time.Date(2026, 7, 14, 8, 0, 0, 0, time.UTC)
+	first := stableAlertFingerprint(
+		map[string]string{"service": "vblog", "alertname": "HighError"},
+		startedAt,
+	)
+	second := stableAlertFingerprint(
+		map[string]string{"alertname": "HighError", "service": "vblog"},
+		startedAt,
+	)
+	if first != second {
+		t.Fatalf("fingerprints differ: %s != %s", first, second)
+	}
 }
 
 func TestAlertmanagerHandlerAuthenticatesAndNormalizes(t *testing.T) {

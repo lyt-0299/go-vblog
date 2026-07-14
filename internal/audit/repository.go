@@ -18,16 +18,30 @@ type Filter struct {
 	Page, Size   int
 }
 
-type Repository interface {
+type EventWriter interface {
 	InsertEvent(context.Context, Event) error
+}
+
+type EventReader interface {
+	List(context.Context, Filter) ([]Event, int64, error)
+}
+
+type OutboxStore interface {
 	Enqueue(context.Context, Event) error
 	Pending(context.Context, int) ([]Outbox, error)
 	MarkPublished(context.Context, uint) error
 	MarkFailed(context.Context, uint, error, time.Time) error
-	List(context.Context, Filter) ([]Event, int64, error)
+}
+
+type RecorderRepository interface {
+	EventWriter
+	OutboxStore
 }
 
 type GormRepository struct{ db *gorm.DB }
+
+var _ RecorderRepository = (*GormRepository)(nil)
+var _ EventReader = (*GormRepository)(nil)
 
 func NewGormRepository(db *gorm.DB) *GormRepository { return &GormRepository{db: db} }
 
@@ -40,7 +54,7 @@ func (r *GormRepository) Enqueue(ctx context.Context, event Event) error {
 		return err
 	}
 	now := time.Now().UTC()
-	item := Outbox{EventID: event.EventID, Payload: payload, NextRetryAt: now, CreatedAt: now}
+	item := Outbox{EventID: event.EventID, Payload: json.RawMessage(payload), NextRetryAt: now, CreatedAt: now}
 	return r.db.WithContext(ctx).Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "event_id"}}, DoNothing: true}).Create(&item).Error
 }
 func (r *GormRepository) Pending(ctx context.Context, limit int) ([]Outbox, error) {
@@ -53,7 +67,11 @@ func (r *GormRepository) MarkPublished(ctx context.Context, id uint) error {
 	return r.db.WithContext(ctx).Model(&Outbox{}).Where("id = ?", id).Updates(map[string]any{"published_at": now, "last_error": ""}).Error
 }
 func (r *GormRepository) MarkFailed(ctx context.Context, id uint, cause error, next time.Time) error {
-	return r.db.WithContext(ctx).Model(&Outbox{}).Where("id = ?", id).Updates(map[string]any{"attempts": gorm.Expr("attempts + 1"), "last_error": cause.Error(), "next_retry_at": next}).Error
+	return r.db.WithContext(ctx).Model(&Outbox{}).Where("id = ?", id).Updates(map[string]any{
+		"attempts":      gorm.Expr("attempts + 1"),
+		"last_error":    truncateUTF8(cause.Error(), 512),
+		"next_retry_at": next,
+	}).Error
 }
 func (r *GormRepository) List(ctx context.Context, filter Filter) ([]Event, int64, error) {
 	db := r.db.WithContext(ctx).Model(&Event{})
@@ -77,7 +95,8 @@ func (r *GormRepository) List(ctx context.Context, filter Filter) ([]Event, int6
 		return nil, 0, err
 	}
 	var items []Event
-	err := db.Order("occurred_at DESC").Offset((filter.Page - 1) * filter.Size).Limit(filter.Size).Find(&items).Error
+	// occurred_at 可能相同，追加主键倒序保证分页顺序稳定。
+	err := db.Order("occurred_at DESC, id DESC").Offset((filter.Page - 1) * filter.Size).Limit(filter.Size).Find(&items).Error
 	return items, total, err
 }
 func DecodeOutbox(item Outbox) (Event, error) {

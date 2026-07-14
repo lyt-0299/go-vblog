@@ -11,11 +11,120 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"vblog-stage1-book-api/internal/book"
 	"vblog-stage1-book-api/internal/config"
+	"vblog-stage1-book-api/internal/observability"
+	"vblog-stage1-book-api/internal/pkg/apperror"
 	"vblog-stage1-book-api/internal/user"
 )
+
+type routeRegistrarFunc func(gin.IRouter)
+
+func (f routeRegistrarFunc) RegisterRoutes(r gin.IRouter) { f(r) }
+
+func TestAuditObservesStatusWrittenByErrorHandler(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	observedStatus := 0
+	auditMiddleware := func(c *gin.Context) {
+		c.Next()
+		// Audit 在 ErrorHandler 之后回栈，应该看到错误中间件写出的最终 400。
+		observedStatus = c.Writer.Status()
+	}
+	r := New(Dependencies{
+		Config: config.Config{App: config.AppConfig{Name: "test", Env: "test"}},
+		Logger: log,
+		Audit:  auditMiddleware,
+		Handlers: []RouteRegistrar{routeRegistrarFunc(func(group gin.IRouter) {
+			group.GET("/fail", func(c *gin.Context) {
+				_ = c.Error(apperror.BadRequest("invalid request"))
+			})
+		})},
+	})
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/fail", nil))
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("expected response status 400, got %d", w.Code)
+	}
+	if observedStatus != http.StatusBadRequest {
+		t.Fatalf("expected audit to observe final status 400, got %d", observedStatus)
+	}
+}
+
+func TestAuditStillRunsAfterRecoveredPanic(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	observedStatus := 0
+	auditMiddleware := func(c *gin.Context) {
+		c.Next()
+		observedStatus = c.Writer.Status()
+	}
+	r := New(Dependencies{
+		Config: config.Config{App: config.AppConfig{Name: "test", Env: "test"}},
+		Logger: log,
+		Audit:  auditMiddleware,
+		Handlers: []RouteRegistrar{routeRegistrarFunc(func(group gin.IRouter) {
+			group.POST("/panic", func(*gin.Context) { panic("boom") })
+		})},
+	})
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/v1/panic", nil))
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("status=%d", w.Code)
+	}
+	if observedStatus != http.StatusInternalServerError {
+		t.Fatalf("audit observed status=%d", observedStatus)
+	}
+}
+
+func TestMetricsObserveFinalErrorAndPanicStatus(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	metrics, err := observability.New("vblog", "test", func() uint64 { return 0 })
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := New(Dependencies{
+		Config:          config.Config{App: config.AppConfig{Name: "test", Env: "test"}},
+		Logger:          log,
+		Metrics:         metrics.Middleware(),
+		MetricsEndpoint: gin.WrapH(metrics.Handler()),
+		Handlers: []RouteRegistrar{routeRegistrarFunc(func(group gin.IRouter) {
+			group.GET("/bad-request", func(c *gin.Context) {
+				_ = c.Error(apperror.BadRequest("invalid request"))
+			})
+			group.GET("/panic", func(*gin.Context) { panic("boom") })
+		})},
+	})
+
+	for path, wantStatus := range map[string]int{
+		"/api/v1/bad-request": http.StatusBadRequest,
+		"/api/v1/panic":       http.StatusInternalServerError,
+	} {
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+		if response.Code != wantStatus {
+			t.Fatalf("%s status=%d", path, response.Code)
+		}
+	}
+
+	if got := testutil.ToFloat64(
+		metrics.HTTPRequests.WithLabelValues("GET", "/api/v1/bad-request", "400"),
+	); got != 1 {
+		t.Fatalf("400 metric=%v", got)
+	}
+	if got := testutil.ToFloat64(
+		metrics.HTTPRequests.WithLabelValues("GET", "/api/v1/panic", "500"),
+	); got != 1 {
+		t.Fatalf("500 metric=%v", got)
+	}
+}
 
 func TestBookRoutes(t *testing.T) {
 	gin.SetMode(gin.TestMode)

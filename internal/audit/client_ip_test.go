@@ -40,3 +40,10 @@ func TestClientIPResolverSupportsIPv4MappedIPv6(t *testing.T) {
 		t.Fatalf("unexpected address: %s", address)
 	}
 }
+
+func TestClientIPResolverRejectsMalformedForwardedChain(t *testing.T) {
+	resolver := NewClientIPResolver([]netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")})
+	if _, err := resolver.Resolve("10.0.0.8:443", "203.0.113.9, not-an-ip"); err == nil {
+		t.Fatal("expected malformed forwarded chain error")
+	}
+}

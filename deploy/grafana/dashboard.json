@@ -1,15 +1,15 @@
 {
-  "title": "Vblog Operations Overview",
-  "uid": "vblog-ops-overview",
+  "title": "Go Operations Overview",
+  "uid": "go-operations-overview",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "refresh": "30s",
   "time": { "from": "now-1h", "to": "now" },
   "panels": [
     {
       "id": 1,
       "type": "timeseries",
-      "title": "HTTP requests per second",
+      "title": "Vblog HTTP requests per second",
       "targets": [
         { "refId": "A", "expr": "sum by (route) (rate(vblog_http_requests_total[5m]))" }
       ],
@@ -18,38 +18,39 @@
     {
       "id": 2,
       "type": "timeseries",
-      "title": "HTTP P95 latency",
+      "title": "go-pipeline HTTP requests per second",
       "targets": [
-        { "refId": "A", "expr": "histogram_quantile(0.95, sum by (le, route) (rate(vblog_http_request_duration_seconds_bucket[5m])))" }
+        { "refId": "A", "expr": "sum by (route) (rate(go_pipeline_http_requests_total[5m]))" }
       ],
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 }
     },
     {
       "id": 3,
-      "type": "stat",
-      "title": "Running jobs",
+      "type": "timeseries",
+      "title": "HTTP P95 latency",
       "targets": [
-        { "refId": "A", "expr": "vblog_job_running" }
+        { "refId": "A", "expr": "histogram_quantile(0.95, sum by (le) (rate(vblog_http_request_duration_seconds_bucket[5m])))" },
+        { "refId": "B", "expr": "histogram_quantile(0.95, sum by (le) (rate(go_pipeline_http_request_duration_seconds_bucket[5m])))" }
       ],
-      "gridPos": { "h": 6, "w": 8, "x": 0, "y": 8 }
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 }
     },
     {
       "id": 4,
       "type": "stat",
-      "title": "Running releases",
+      "title": "Pending release approvals",
       "targets": [
-        { "refId": "A", "expr": "vblog_release_running" }
+        { "refId": "A", "expr": "sum(vblog_release_records{status=\"pending_approval\"})" }
       ],
-      "gridPos": { "h": 6, "w": 8, "x": 8, "y": 8 }
+      "gridPos": { "h": 8, "w": 6, "x": 12, "y": 8 }
     },
     {
       "id": 5,
       "type": "stat",
-      "title": "Dropped audit events",
+      "title": "Pipeline failures per second",
       "targets": [
-        { "refId": "A", "expr": "vblog_audit_dropped" }
+        { "refId": "A", "expr": "sum(rate(go_pipeline_pipeline_runs_finished_total{result=\"failed\"}[15m]))" }
       ],
-      "gridPos": { "h": 6, "w": 8, "x": 16, "y": 8 }
+      "gridPos": { "h": 8, "w": 6, "x": 18, "y": 8 }
     }
   ]
 }

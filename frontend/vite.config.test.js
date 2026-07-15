@@ -3,8 +3,10 @@ import test from 'node:test'
 
 import config from './vite.config.js'
 
-test('development API proxy follows the backend listen address', () => {
-  // configs/config.json 是后端监听地址的事实来源；这个测试阻止前端代理
-  // 再次漂移到其他端口，导致浏览器只看到 Vite 的 502 代理错误。
-  assert.equal(config.server.proxy['/api'].target, 'http://127.0.0.1:8081')
+test('development proxies follow the backend listen address', () => {
+  // configs/config.json 是后端监听地址的事实来源；逐项锁定 API 与观测端点，
+  // 防止业务页面可用而 health/readiness/metrics 仍代理到错误端口。
+  for (const path of ['/api', '/healthz', '/readyz', '/metrics']) {
+    assert.equal(config.server.proxy[path].target, 'http://127.0.0.1:8081')
+  }
 })

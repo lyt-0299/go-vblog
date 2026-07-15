@@ -39,11 +39,21 @@ func (f *fakeMongoCursor) Close(context.Context) error {
 }
 
 type fakeMongoFinder struct {
-	cursor mongoSnapshotCursor
-	err    error
+	cursor  mongoSnapshotCursor
+	err     error
+	filter  any
+	options options.FindOptions
 }
 
-func (f fakeMongoFinder) Find(context.Context, any, ...options.Lister[options.FindOptions]) (mongoSnapshotCursor, error) {
+func (f *fakeMongoFinder) Find(_ context.Context, filter any, opts ...options.Lister[options.FindOptions]) (mongoSnapshotCursor, error) {
+	f.filter = filter
+	for _, opt := range opts {
+		for _, apply := range opt.List() {
+			if err := apply(&f.options); err != nil {
+				return nil, err
+			}
+		}
+	}
 	return f.cursor, f.err
 }
 
@@ -51,9 +61,13 @@ type fakeMongoCollection struct {
 	filter any
 	update any
 	upsert bool
+	err    error
 }
 
 func (f *fakeMongoCollection) UpdateOne(_ context.Context, filter, update any, opts ...options.Lister[options.UpdateOneOptions]) (*mongo.UpdateResult, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
 	f.filter, f.update = filter, update
 	var resolved options.UpdateOneOptions
 	for _, opt := range opts {
@@ -106,7 +120,8 @@ func TestMongoSnapshotIndexesIncludeIdentityAndTTL(t *testing.T) {
 
 func TestMongoSnapshotStoreScanDecodesAndClosesCursor(t *testing.T) {
 	cursor := &fakeMongoCursor{items: []AssetSnapshot{{AssetKey: "host:1"}, {AssetKey: "host:2"}}}
-	store := newMongoSnapshotStore(&fakeMongoCollection{}, fakeMongoFinder{cursor: cursor})
+	finder := &fakeMongoFinder{cursor: cursor}
+	store := newMongoSnapshotStore(&fakeMongoCollection{}, finder)
 	var keys []string
 	err := store.Scan(context.Background(), bson.D{}, func(snapshot AssetSnapshot) error {
 		keys = append(keys, snapshot.AssetKey)
@@ -120,7 +135,7 @@ func TestMongoSnapshotStoreScanDecodesAndClosesCursor(t *testing.T) {
 func TestMongoSnapshotStoreScanReportsMidCursorFailure(t *testing.T) {
 	middle := errors.New("connection reset after first batch")
 	cursor := &fakeMongoCursor{items: []AssetSnapshot{{AssetKey: "host:1"}}, iterateErr: middle}
-	store := newMongoSnapshotStore(&fakeMongoCollection{}, fakeMongoFinder{cursor: cursor})
+	store := newMongoSnapshotStore(&fakeMongoCollection{}, &fakeMongoFinder{cursor: cursor})
 	err := store.Scan(context.Background(), bson.D{}, func(AssetSnapshot) error { return nil })
 	if !errors.Is(err, middle) || !cursor.closed {
 		t.Fatalf("closed=%v err=%v", cursor.closed, err)
@@ -131,9 +146,60 @@ func TestMongoSnapshotStoreScanHonorsCanceledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	cursor := &fakeMongoCursor{}
-	store := newMongoSnapshotStore(&fakeMongoCollection{}, fakeMongoFinder{cursor: cursor})
+	store := newMongoSnapshotStore(&fakeMongoCollection{}, &fakeMongoFinder{cursor: cursor})
 	err := store.Scan(ctx, bson.D{}, func(AssetSnapshot) error { return nil })
 	if !errors.Is(err, context.Canceled) || !cursor.closed {
 		t.Fatalf("closed=%v err=%v", cursor.closed, err)
+	}
+}
+
+func TestMongoSnapshotStoreScanPageUsesLimitProjectionAndCheckpoint(t *testing.T) {
+	cursor := &fakeMongoCursor{items: []AssetSnapshot{{AssetKey: "host:11"}, {AssetKey: "host:12"}}}
+	finder := &fakeMongoFinder{cursor: cursor}
+	store := newMongoSnapshotStore(&fakeMongoCollection{}, finder)
+	last, count, err := store.ScanPage(context.Background(), bson.D{{Key: "source", Value: "cmdb"}}, SnapshotScanOptions{
+		AfterAssetKey: "host:10", Limit: 20, Projection: bson.D{{Key: "asset_key", Value: 1}},
+	}, func(AssetSnapshot) error { return nil })
+	if err != nil || last != "host:12" || count != 2 {
+		t.Fatalf("last=%q count=%d err=%v", last, count, err)
+	}
+	if finder.options.Limit == nil || *finder.options.Limit != 20 || finder.options.Projection == nil || finder.options.Sort == nil {
+		t.Fatalf("find options=%+v", finder.options)
+	}
+	if !reflect.DeepEqual(finder.filter, bson.D{{Key: "$and", Value: bson.A{bson.D{{Key: "source", Value: "cmdb"}}, bson.D{{Key: "asset_key", Value: bson.D{{Key: "$gt", Value: "host:10"}}}}}}}) {
+		t.Fatalf("unexpected checkpoint filter: %#v", finder.filter)
+	}
+}
+
+func TestMongoSnapshotStoreDoesNotAdvanceCheckpointOnMidCursorFailure(t *testing.T) {
+	middle := errors.New("server closed cursor")
+	cursor := &fakeMongoCursor{items: []AssetSnapshot{{AssetKey: "host:11"}}, iterateErr: middle}
+	store := newMongoSnapshotStore(&fakeMongoCollection{}, &fakeMongoFinder{cursor: cursor})
+	last, count, err := store.ScanPage(context.Background(), bson.D{}, SnapshotScanOptions{Limit: 20}, func(AssetSnapshot) error { return nil })
+	if !errors.Is(err, middle) || last != "" || count != 1 {
+		t.Fatalf("checkpoint must not advance on failed page: last=%q count=%d err=%v", last, count, err)
+	}
+}
+
+func TestMongoSnapshotStoreMapsDuplicateKeyToConflict(t *testing.T) {
+	collection := &fakeMongoCollection{err: mongo.WriteException{WriteErrors: mongo.WriteErrors{{Code: 11000, Message: "duplicate key"}}}}
+	now := time.Now()
+	err := NewMongoSnapshotStore(collection).Upsert(context.Background(), AssetSnapshot{
+		AssetKey: "host:1", Source: "cmdb", Observed: now, ExpiresAt: now.Add(time.Hour),
+	})
+	if !errors.Is(err, ErrMongoSnapshotConflict) {
+		t.Fatalf("expected stable conflict, got %v", err)
+	}
+}
+
+func TestMongoSnapshotConfigRequiresIndependentTimeouts(t *testing.T) {
+	config := DefaultMongoSnapshotConfig()
+	config.URI, config.Database, config.Collection = "mongodb://127.0.0.1:27017", "vblog", "snapshots"
+	if err := validateMongoSnapshotConfig(config); err != nil {
+		t.Fatal(err)
+	}
+	config.PingTimeout = 0
+	if err := validateMongoSnapshotConfig(config); err == nil {
+		t.Fatal("expected zero ping timeout to fail startup validation")
 	}
 }

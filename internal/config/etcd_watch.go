@@ -3,8 +3,10 @@ package config
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -14,7 +16,45 @@ import (
 type EtcdClientConfig struct {
 	Endpoints   []string
 	DialTimeout time.Duration
+	Username    string
+	Password    string
 	TLS         *tls.Config
+}
+
+type EtcdTLSFiles struct {
+	CAFile     string
+	CertFile   string
+	KeyFile    string
+	ServerName string
+}
+
+func BuildEtcdTLSConfig(files EtcdTLSFiles) (*tls.Config, error) {
+	if strings.TrimSpace(files.CAFile) == "" && strings.TrimSpace(files.CertFile) == "" && strings.TrimSpace(files.KeyFile) == "" {
+		return nil, nil
+	}
+	if strings.TrimSpace(files.CAFile) == "" || strings.TrimSpace(files.ServerName) == "" {
+		return nil, errors.New("etcd CA file and ServerName are required when TLS is enabled")
+	}
+	caPEM, err := os.ReadFile(files.CAFile)
+	if err != nil {
+		return nil, fmt.Errorf("read etcd CA file: %w", err)
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(caPEM) {
+		return nil, errors.New("etcd CA file contains no valid certificate")
+	}
+	config := &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots, ServerName: files.ServerName}
+	if (files.CertFile == "") != (files.KeyFile == "") {
+		return nil, errors.New("etcd client certificate and key must be configured together")
+	}
+	if files.CertFile != "" {
+		certificate, err := tls.LoadX509KeyPair(files.CertFile, files.KeyFile)
+		if err != nil {
+			return nil, fmt.Errorf("load etcd client certificate: %w", err)
+		}
+		config.Certificates = []tls.Certificate{certificate}
+	}
+	return config, nil
 }
 
 // OpenEtcdClient creates one process-wide client. The App owns Close; request
@@ -39,7 +79,13 @@ func OpenEtcdClient(config EtcdClientConfig) (*clientv3.Client, error) {
 	if config.DialTimeout <= 0 {
 		return nil, errors.New("positive etcd dial timeout is required")
 	}
-	return clientv3.New(clientv3.Config{Endpoints: endpoints, DialTimeout: config.DialTimeout, TLS: config.TLS})
+	if (strings.TrimSpace(config.Username) == "") != (config.Password == "") {
+		return nil, errors.New("etcd username and password must be configured together")
+	}
+	return clientv3.New(clientv3.Config{
+		Endpoints: endpoints, DialTimeout: config.DialTimeout,
+		Username: config.Username, Password: config.Password, TLS: config.TLS,
+	})
 }
 
 type ConfigWatchEvent struct {
@@ -81,15 +127,25 @@ func (s *EtcdConfigSource) Watch(ctx context.Context, key string, revision int64
 		defer close(output)
 		for response := range input {
 			if response.CompactRevision > 0 {
-				output <- ConfigWatchEvent{CompactedAt: response.CompactRevision}
+				select {
+				case output <- ConfigWatchEvent{CompactedAt: response.CompactRevision}:
+				case <-ctx.Done():
+				}
 				return
 			}
 			if err := response.Err(); err != nil {
-				output <- ConfigWatchEvent{Err: err}
+				select {
+				case output <- ConfigWatchEvent{Err: err}:
+				case <-ctx.Done():
+				}
 				return
 			}
 			for _, event := range response.Events {
-				output <- ConfigWatchEvent{Value: append([]byte(nil), event.Kv.Value...), Revision: event.Kv.ModRevision}
+				select {
+				case output <- ConfigWatchEvent{Value: append([]byte(nil), event.Kv.Value...), Revision: event.Kv.ModRevision}:
+				case <-ctx.Done():
+					return
+				}
 			}
 		}
 	}()

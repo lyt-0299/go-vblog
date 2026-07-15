@@ -39,7 +39,9 @@ func RegisterEtcdService(ctx context.Context, client etcdLeaseClient, key, value
 		_, _ = client.Revoke(context.Background(), grant.ID)
 		return nil, fmt.Errorf("put etcd service registration: %w", err)
 	}
-	keepAliveCtx, cancel := context.WithCancel(context.Background())
+	// ctx is the App lifetime context supplied during startup. Losing that
+	// lifetime stops KeepAlive even if shutdown forgets to call Close.
+	keepAliveCtx, cancel := context.WithCancel(ctx)
 	responses, err := client.KeepAlive(keepAliveCtx, grant.ID)
 	if err != nil {
 		cancel()

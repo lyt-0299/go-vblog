@@ -2,12 +2,16 @@ package audit
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	maxminddb "github.com/oschwald/maxminddb-golang/v2"
@@ -25,6 +29,7 @@ type GeoEvidence struct {
 	City            string `json:"city,omitempty"`
 	ASN             uint   `json:"asn,omitempty"`
 	DatabaseVersion string `json:"database_version,omitempty"`
+	DataSource      string `json:"data_source,omitempty"`
 	Reason          string `json:"reason,omitempty"`
 }
 
@@ -61,6 +66,7 @@ func (e *GeoEnricher) Enrich(ctx context.Context, event Event) Event {
 	return e.withEvidence(event, GeoEvidence{
 		Status: "resolved", Country: location.Country, Region: location.Region, City: location.City,
 		ASN: location.ASN, DatabaseVersion: location.DatabaseVersion,
+		DataSource: location.DataSource,
 	})
 }
 
@@ -88,6 +94,7 @@ type GeoLocation struct {
 	City            string
 	ASN             uint
 	DatabaseVersion string
+	DataSource      string
 }
 
 type GeoDatabase interface {
@@ -133,7 +140,7 @@ func (d *MaxMindDatabase) Lookup(address netip.Addr) (GeoLocation, bool, error) 
 	if err := d.reader.Lookup(address.Unmap()).Decode(&record); err != nil {
 		return GeoLocation{}, false, fmt.Errorf("decode maxmind record: %w", err)
 	}
-	location := GeoLocation{Country: record.Country.ISOCode, City: record.City.Names["zh-CN"], ASN: record.Traits.ASN, DatabaseVersion: d.version}
+	location := GeoLocation{Country: record.Country.ISOCode, City: record.City.Names["zh-CN"], ASN: record.Traits.ASN, DatabaseVersion: d.version, DataSource: "maxmind-mmdb"}
 	if location.City == "" {
 		location.City = record.City.Names["en"]
 	}
@@ -201,6 +208,34 @@ func (r *GeoResolver) Reload(path string) error {
 		return err
 	}
 	return r.Replace(next)
+}
+
+// ReloadVerified checks the downloaded artifact before opening it. A missing,
+// corrupt or checksum-mismatched file never replaces the healthy reader.
+func (r *GeoResolver) ReloadVerified(path, expectedSHA256 string) error {
+	if err := verifyFileSHA256(path, expectedSHA256); err != nil {
+		return fmt.Errorf("verify maxmind database artifact: %w", err)
+	}
+	return r.Reload(path)
+}
+
+func verifyFileSHA256(path, expected string) error {
+	expected = strings.ToLower(strings.TrimSpace(expected))
+	if len(expected) != sha256.Size*2 {
+		return errors.New("expected MMDB SHA-256 must be 64 hexadecimal characters")
+	}
+	if _, err := hex.DecodeString(expected); err != nil {
+		return errors.New("expected MMDB SHA-256 is not hexadecimal")
+	}
+	data, err := os.ReadFile(filepath.Clean(path))
+	if err != nil {
+		return fmt.Errorf("read MMDB artifact: %w", err)
+	}
+	actual := sha256.Sum256(data)
+	if hex.EncodeToString(actual[:]) != expected {
+		return fmt.Errorf("MMDB checksum mismatch: got %s", hex.EncodeToString(actual[:]))
+	}
+	return nil
 }
 
 func (r *GeoResolver) Close() error {

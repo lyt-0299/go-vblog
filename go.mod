@@ -3,6 +3,7 @@ module vblog-stage1-book-api
 go 1.26.0
 
 require (
+	github.com/DATA-DOG/go-sqlmock v1.5.2
 	github.com/alicebob/miniredis/v2 v2.38.0
 	github.com/coder/websocket v1.8.15
 	github.com/gin-gonic/gin v1.12.0

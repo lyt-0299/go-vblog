@@ -2,11 +2,45 @@ package config
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
 
 	clientv3 "go.etcd.io/etcd/client/v3"
 )
+
+type EtcdClientConfig struct {
+	Endpoints   []string
+	DialTimeout time.Duration
+	TLS         *tls.Config
+}
+
+// OpenEtcdClient creates one process-wide client. The App owns Close; request
+// handlers and watchers reuse the client's internal connection pool.
+func OpenEtcdClient(config EtcdClientConfig) (*clientv3.Client, error) {
+	endpoints := make([]string, 0, len(config.Endpoints))
+	seen := make(map[string]struct{}, len(config.Endpoints))
+	for _, endpoint := range config.Endpoints {
+		endpoint = strings.TrimSpace(endpoint)
+		if endpoint == "" {
+			continue
+		}
+		if _, exists := seen[endpoint]; exists {
+			continue
+		}
+		seen[endpoint] = struct{}{}
+		endpoints = append(endpoints, endpoint)
+	}
+	if len(endpoints) == 0 {
+		return nil, errors.New("at least one etcd endpoint is required")
+	}
+	if config.DialTimeout <= 0 {
+		return nil, errors.New("positive etcd dial timeout is required")
+	}
+	return clientv3.New(clientv3.Config{Endpoints: endpoints, DialTimeout: config.DialTimeout, TLS: config.TLS})
+}
 
 type ConfigWatchEvent struct {
 	Value       []byte
@@ -66,33 +100,39 @@ type ConfigWatcher struct {
 	source ConfigSource
 	key    string
 	apply  func([]byte, int64) error
+	retry  time.Duration
 }
 
 func NewConfigWatcher(source ConfigSource, key string, apply func([]byte, int64) error) (*ConfigWatcher, error) {
 	if source == nil || key == "" || apply == nil {
 		return nil, errors.New("config source, key and apply function are required")
 	}
-	return &ConfigWatcher{source: source, key: key, apply: apply}, nil
+	return &ConfigWatcher{source: source, key: key, apply: apply, retry: 200 * time.Millisecond}, nil
 }
 
 func (w *ConfigWatcher) Run(ctx context.Context) error {
+	value, revision, err := w.source.Snapshot(ctx, w.key)
+	if err != nil {
+		return err
+	}
+	if err := w.apply(value, revision); err != nil {
+		return fmt.Errorf("apply config revision %d: %w", revision, err)
+	}
+
 	for {
-		value, revision, err := w.source.Snapshot(ctx, w.key)
-		if err != nil {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := w.apply(value, revision); err != nil {
-			return fmt.Errorf("apply config revision %d: %w", revision, err)
-		}
-
 		compacted := false
+		interrupted := false
 		for event := range w.source.Watch(ctx, w.key, revision+1) {
 			if event.CompactedAt > 0 {
 				compacted = true
 				break
 			}
 			if event.Err != nil {
-				return fmt.Errorf("watch etcd config: %w", event.Err)
+				interrupted = true
+				break
 			}
 			if err := w.apply(event.Value, event.Revision); err != nil {
 				return fmt.Errorf("apply config revision %d: %w", event.Revision, err)
@@ -102,9 +142,35 @@ func (w *ConfigWatcher) Run(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if !compacted {
-			return errors.New("etcd config watch closed")
+		if compacted {
+			// Compaction means incremental history is gone. Refresh the complete
+			// value and revision before opening the next Watch.
+			value, revision, err = w.source.Snapshot(ctx, w.key)
+			if err != nil {
+				return fmt.Errorf("resnapshot compacted etcd config: %w", err)
+			}
+			if err := w.apply(value, revision); err != nil {
+				return fmt.Errorf("apply config revision %d: %w", revision, err)
+			}
+			continue
 		}
-		// Compaction means incremental history is gone. Loop back to a fresh snapshot instead of guessing missed changes.
+		// A transport error or a closed channel keeps the last valid config and
+		// resumes from revision+1. It does not reapply an older snapshot.
+		if interrupted || !compacted {
+			if err := waitEtcdRetry(ctx, w.retry); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+func waitEtcdRetry(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
 	}
 }

@@ -1,9 +1,12 @@
 package pipeline
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 )
 
 const (
@@ -11,7 +14,16 @@ const (
 	StepRunning = "running"
 	StepSuccess = "success"
 	StepFailed  = "failed"
+	StepSkipped = "skipped"
 )
+
+// CycleError keeps the concrete loop so a pipeline author can fix the YAML
+// without guessing which dependency in a large graph is wrong.
+type CycleError struct{ Path []string }
+
+func (e *CycleError) Error() string {
+	return "pipeline dependency cycle: " + strings.Join(e.Path, " -> ")
+}
 
 type Step struct {
 	ID              string   `json:"id"`
@@ -80,9 +92,138 @@ func Build(input []Step) (*DAG, error) {
 		}
 	}
 	if len(order) != len(steps) {
-		return nil, fmt.Errorf("pipeline contains a dependency cycle")
+		return nil, &CycleError{Path: findCycle(steps)}
 	}
 	return &DAG{steps: steps, order: order}, nil
+}
+
+// Run executes ready steps in deterministic waves. The callback is the adapter
+// boundary to a real Job/Release executor; this package owns dependency and
+// failure propagation, while the callback owns the side effect itself.
+func (d *DAG) Run(ctx context.Context, maxParallel int, execute func(context.Context, Step) error) (map[string]string, error) {
+	if d == nil || execute == nil {
+		return nil, errors.New("dag and execute callback are required")
+	}
+	if maxParallel < 1 {
+		return nil, errors.New("maxParallel must be positive")
+	}
+
+	status := make(map[string]string, len(d.steps))
+	for id := range d.steps {
+		status[id] = StepPending
+	}
+	var failures []error
+	for {
+		if err := ctx.Err(); err != nil {
+			return status, err
+		}
+		d.markBlocked(status)
+		ready := d.Ready(status)
+		if len(ready) == 0 {
+			break
+		}
+
+		semaphore := make(chan struct{}, maxParallel)
+		var wg sync.WaitGroup
+		var mu sync.Mutex
+		for _, step := range ready {
+			status[step.ID] = StepRunning
+			wg.Add(1)
+			go func(step Step) {
+				defer wg.Done()
+				select {
+				case semaphore <- struct{}{}:
+					defer func() { <-semaphore }()
+				case <-ctx.Done():
+					mu.Lock()
+					status[step.ID] = StepPending
+					mu.Unlock()
+					return
+				}
+				err := execute(ctx, step)
+				mu.Lock()
+				defer mu.Unlock()
+				if err != nil {
+					status[step.ID] = StepFailed
+					failures = append(failures, fmt.Errorf("step %s: %w", step.ID, err))
+					return
+				}
+				status[step.ID] = StepSuccess
+			}(step)
+		}
+		wg.Wait()
+	}
+	return status, errors.Join(failures...)
+}
+
+func (d *DAG) markBlocked(status map[string]string) {
+	changed := true
+	for changed {
+		changed = false
+		for _, id := range d.order {
+			if status[id] != StepPending {
+				continue
+			}
+			for _, dependencyID := range d.steps[id].Needs {
+				dependency := d.steps[dependencyID]
+				dependencyStatus := status[dependencyID]
+				if dependencyStatus == StepFailed && !dependency.ContinueOnError || dependencyStatus == StepSkipped {
+					status[id] = StepSkipped
+					changed = true
+					break
+				}
+			}
+		}
+	}
+}
+
+func findCycle(steps map[string]Step) []string {
+	const (
+		unseen = iota
+		visiting
+		done
+	)
+	state := make(map[string]int, len(steps))
+	stack := make([]string, 0, len(steps))
+	position := make(map[string]int, len(steps))
+	ids := make([]string, 0, len(steps))
+	for id := range steps {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+
+	var visit func(string) []string
+	visit = func(id string) []string {
+		state[id] = visiting
+		position[id] = len(stack)
+		stack = append(stack, id)
+		dependencies := append([]string(nil), steps[id].Needs...)
+		sort.Strings(dependencies)
+		for _, dependency := range dependencies {
+			switch state[dependency] {
+			case unseen:
+				if cycle := visit(dependency); len(cycle) > 0 {
+					return cycle
+				}
+			case visiting:
+				start := position[dependency]
+				cycle := append([]string(nil), stack[start:]...)
+				return append(cycle, dependency)
+			}
+		}
+		stack = stack[:len(stack)-1]
+		delete(position, id)
+		state[id] = done
+		return nil
+	}
+	for _, id := range ids {
+		if state[id] == unseen {
+			if cycle := visit(id); len(cycle) > 0 {
+				return cycle
+			}
+		}
+	}
+	return nil
 }
 
 // Order returns a copy so callers cannot mutate the DAG's deterministic order.
@@ -101,7 +242,9 @@ func (d *DAG) Ready(status map[string]string) []Step {
 		}
 		dependenciesReady := true
 		for _, dependency := range step.Needs {
-			if status[dependency] != StepSuccess {
+			dependencyStatus := status[dependency]
+			dependencyStep := d.steps[dependency]
+			if dependencyStatus != StepSuccess && !(dependencyStatus == StepFailed && dependencyStep.ContinueOnError) {
 				dependenciesReady = false
 				break
 			}

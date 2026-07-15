@@ -17,13 +17,18 @@ type Recorder struct {
 	wg        sync.WaitGroup
 	closeOnce sync.Once
 	dropped   atomic.Uint64
+	enricher  EventEnricher
 }
 
 func NewRecorder(repo Repository, log *slog.Logger, queueSize int) *Recorder {
+	return NewRecorderWithEnricher(repo, log, queueSize, nil)
+}
+
+func NewRecorderWithEnricher(repo Repository, log *slog.Logger, queueSize int, enricher EventEnricher) *Recorder {
 	if queueSize < 1 {
 		queueSize = 256
 	}
-	return &Recorder{repo: repo, log: log, queue: make(chan Event, queueSize), stop: make(chan struct{})}
+	return &Recorder{repo: repo, log: log, queue: make(chan Event, queueSize), stop: make(chan struct{}), enricher: enricher}
 }
 func (r *Recorder) Init(context.Context) error {
 	r.wg.Add(2)
@@ -41,6 +46,9 @@ func (r *Recorder) Emit(event Event) bool {
 	}
 }
 func (r *Recorder) EmitCritical(ctx context.Context, event Event) error {
+	if r.enricher != nil {
+		event = r.enricher.Enrich(ctx, event)
+	}
 	return r.repo.Enqueue(ctx, event)
 }
 func (r *Recorder) Dropped() uint64 { return r.dropped.Load() }
@@ -50,6 +58,9 @@ func (r *Recorder) runQueue() {
 		select {
 		case event := <-r.queue:
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			if r.enricher != nil {
+				event = r.enricher.Enrich(ctx, event)
+			}
 			err := r.repo.InsertEvent(ctx, event)
 			cancel()
 			if err != nil {
@@ -59,6 +70,9 @@ func (r *Recorder) runQueue() {
 			for {
 				select {
 				case event := <-r.queue:
+					if r.enricher != nil {
+						event = r.enricher.Enrich(context.Background(), event)
+					}
 					_ = r.repo.InsertEvent(context.Background(), event)
 				default:
 					return
@@ -92,6 +106,9 @@ func (r *Recorder) relayBatch() {
 	for _, item := range items {
 		event, err := DecodeOutbox(item)
 		if err == nil {
+			if r.enricher != nil {
+				event = r.enricher.Enrich(ctx, event)
+			}
 			err = r.repo.InsertEvent(ctx, event)
 		}
 		if err != nil {

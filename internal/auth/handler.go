@@ -28,9 +28,23 @@ func (h *Handler) RegisterRoutes(router gin.IRouter) {
 		protected.Use(h.authRequired)
 		{
 			protected.POST("/logout", h.Logout)
+			protected.POST("/logout-all", h.LogoutAll)
 			protected.GET("/profile", h.Profile)
 		}
 	}
+}
+
+func (h *Handler) LogoutAll(c *gin.Context) {
+	identity, err := CurrentIdentity(c)
+	if err != nil {
+		_ = c.Error(err)
+		return
+	}
+	if err := h.authService.LogoutAll(c.Request.Context(), identity.User.ID); err != nil {
+		_ = c.Error(err)
+		return
+	}
+	response.Success(c, gin.H{"logged_out_all_devices": true})
 }
 
 func (h *Handler) Login(c *gin.Context) {
@@ -39,6 +53,8 @@ func (h *Handler) Login(c *gin.Context) {
 		_ = c.Error(apperror.BadRequest("invalid login payload: " + err.Error()))
 		return
 	}
+	// Gin derives ClientIP from the peer and configured trusted proxies. Do not trust a raw body/header field here.
+	req.ClientIP = c.ClientIP()
 
 	result, err := h.authService.Login(c.Request.Context(), req)
 	if err != nil {

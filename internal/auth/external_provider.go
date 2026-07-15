@@ -11,9 +11,11 @@ var ErrInvalidExternalPrincipal = errors.New("invalid external principal")
 // ExternalCredential carries a one-time credential accepted by an identity provider.
 // Code is used by OIDC-like providers; Username/Password are used by LDAP-like adapters.
 type ExternalCredential struct {
-	Code     string
-	Username string
-	Password string
+	Code         string
+	Nonce        string
+	PKCEVerifier string
+	Username     string
+	Password     string
 }
 
 // ExternalPrincipal is the provider-verified identity that can be mapped to a local user.
@@ -23,6 +25,7 @@ type ExternalPrincipal struct {
 	Subject  string
 	Username string
 	Email    string
+	Groups   []string
 }
 
 // IdentityProvider isolates LDAP/OIDC SDKs from the HTTP handler and token service.
@@ -37,8 +40,26 @@ func NormalizeExternalPrincipal(principal ExternalPrincipal) (ExternalPrincipal,
 	principal.Subject = strings.TrimSpace(principal.Subject)
 	principal.Username = strings.TrimSpace(principal.Username)
 	principal.Email = strings.ToLower(strings.TrimSpace(principal.Email))
+	principal.Groups = normalizeExternalGroups(principal.Groups)
 	if principal.Provider == "" || principal.Subject == "" {
 		return ExternalPrincipal{}, ErrInvalidExternalPrincipal
 	}
 	return principal, nil
+}
+
+func normalizeExternalGroups(input []string) []string {
+	seen := make(map[string]struct{}, len(input))
+	result := make([]string, 0, len(input))
+	for _, group := range input {
+		group = strings.TrimSpace(group)
+		if group == "" {
+			continue
+		}
+		if _, exists := seen[group]; exists {
+			continue
+		}
+		seen[group] = struct{}{}
+		result = append(result, group)
+	}
+	return result
 }

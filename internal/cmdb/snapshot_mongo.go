@@ -25,12 +25,38 @@ type mongoSnapshotCollection interface {
 	UpdateOne(context.Context, any, any, ...options.Lister[options.UpdateOneOptions]) (*mongo.UpdateResult, error)
 }
 
+type mongoSnapshotCursor interface {
+	Next(context.Context) bool
+	Decode(any) error
+	Err() error
+	Close(context.Context) error
+}
+
+type mongoSnapshotFinder interface {
+	Find(context.Context, any, ...options.Lister[options.FindOptions]) (mongoSnapshotCursor, error)
+}
+
+type mongoCollectionAdapter struct{ collection *mongo.Collection }
+
+func (a mongoCollectionAdapter) UpdateOne(ctx context.Context, filter, update any, opts ...options.Lister[options.UpdateOneOptions]) (*mongo.UpdateResult, error) {
+	return a.collection.UpdateOne(ctx, filter, update, opts...)
+}
+
+func (a mongoCollectionAdapter) Find(ctx context.Context, filter any, opts ...options.Lister[options.FindOptions]) (mongoSnapshotCursor, error) {
+	return a.collection.Find(ctx, filter, opts...)
+}
+
 type MongoSnapshotStore struct {
 	collection mongoSnapshotCollection
+	finder     mongoSnapshotFinder
 }
 
 func NewMongoSnapshotStore(collection mongoSnapshotCollection) *MongoSnapshotStore {
 	return &MongoSnapshotStore{collection: collection}
+}
+
+func newMongoSnapshotStore(collection mongoSnapshotCollection, finder mongoSnapshotFinder) *MongoSnapshotStore {
+	return &MongoSnapshotStore{collection: collection, finder: finder}
 }
 
 // OpenMongoSnapshotStore owns the long-lived client. Call the returned close function during graceful shutdown.
@@ -51,7 +77,43 @@ func OpenMongoSnapshotStore(ctx context.Context, uri, database, collection strin
 		_ = client.Disconnect(context.Background())
 		return nil, nil, fmt.Errorf("create mongo snapshot indexes: %w", err)
 	}
-	return NewMongoSnapshotStore(coll), client.Disconnect, nil
+	adapter := mongoCollectionAdapter{collection: coll}
+	return newMongoSnapshotStore(adapter, adapter), client.Disconnect, nil
+}
+
+// Scan streams snapshots instead of loading the whole cursor into memory.
+// The store owns cursor.Close; the caller owns ctx and the per-item callback.
+func (s *MongoSnapshotStore) Scan(ctx context.Context, filter any, handle func(AssetSnapshot) error) (err error) {
+	if s == nil || s.finder == nil || handle == nil {
+		return errors.New("mongo snapshot finder and handle callback are required")
+	}
+	// Stable asset_key order makes LastKey a valid restart checkpoint.
+	cursor, err := s.finder.Find(ctx, filter, options.Find().SetSort(bson.D{{Key: "asset_key", Value: 1}}))
+	if err != nil {
+		return fmt.Errorf("find asset snapshots: %w", err)
+	}
+	defer func() {
+		if closeErr := cursor.Close(context.Background()); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("close asset snapshot cursor: %w", closeErr))
+		}
+	}()
+
+	for cursor.Next(ctx) {
+		var snapshot AssetSnapshot
+		if err := cursor.Decode(&snapshot); err != nil {
+			return fmt.Errorf("decode asset snapshot: %w", err)
+		}
+		if err := handle(snapshot); err != nil {
+			return fmt.Errorf("handle asset snapshot %s/%s: %w", snapshot.Source, snapshot.AssetKey, err)
+		}
+	}
+	if err := cursor.Err(); err != nil {
+		return fmt.Errorf("iterate asset snapshots: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("scan asset snapshots: %w", err)
+	}
+	return nil
 }
 
 func mongoSnapshotIndexes() []mongo.IndexModel {

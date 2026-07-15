@@ -19,8 +19,9 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	PermissionService_Decide_FullMethodName      = "/vblog.permission.v1.PermissionService/Decide"
-	PermissionService_WatchPolicy_FullMethodName = "/vblog.permission.v1.PermissionService/WatchPolicy"
+	PermissionService_Decide_FullMethodName        = "/vblog.permission.v1.PermissionService/Decide"
+	PermissionService_WatchPolicy_FullMethodName   = "/vblog.permission.v1.PermissionService/WatchPolicy"
+	PermissionService_SyncDecisions_FullMethodName = "/vblog.permission.v1.PermissionService/SyncDecisions"
 )
 
 // PermissionServiceClient is the client API for PermissionService service.
@@ -29,6 +30,8 @@ const (
 type PermissionServiceClient interface {
 	Decide(ctx context.Context, in *DecideRequest, opts ...grpc.CallOption) (*DecideResponse, error)
 	WatchPolicy(ctx context.Context, in *WatchPolicyRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchPolicyResponse], error)
+	// SyncDecisions 演示双向流；每个请求都对应一个响应，客户端可持续发送和接收。
+	SyncDecisions(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[SyncDecisionsRequest, SyncDecisionsResponse], error)
 }
 
 type permissionServiceClient struct {
@@ -68,12 +71,27 @@ func (c *permissionServiceClient) WatchPolicy(ctx context.Context, in *WatchPoli
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type PermissionService_WatchPolicyClient = grpc.ServerStreamingClient[WatchPolicyResponse]
 
+func (c *permissionServiceClient) SyncDecisions(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[SyncDecisionsRequest, SyncDecisionsResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &PermissionService_ServiceDesc.Streams[1], PermissionService_SyncDecisions_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[SyncDecisionsRequest, SyncDecisionsResponse]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type PermissionService_SyncDecisionsClient = grpc.BidiStreamingClient[SyncDecisionsRequest, SyncDecisionsResponse]
+
 // PermissionServiceServer is the server API for PermissionService service.
 // All implementations must embed UnimplementedPermissionServiceServer
 // for forward compatibility.
 type PermissionServiceServer interface {
 	Decide(context.Context, *DecideRequest) (*DecideResponse, error)
 	WatchPolicy(*WatchPolicyRequest, grpc.ServerStreamingServer[WatchPolicyResponse]) error
+	// SyncDecisions 演示双向流；每个请求都对应一个响应，客户端可持续发送和接收。
+	SyncDecisions(grpc.BidiStreamingServer[SyncDecisionsRequest, SyncDecisionsResponse]) error
 	mustEmbedUnimplementedPermissionServiceServer()
 }
 
@@ -89,6 +107,9 @@ func (UnimplementedPermissionServiceServer) Decide(context.Context, *DecideReque
 }
 func (UnimplementedPermissionServiceServer) WatchPolicy(*WatchPolicyRequest, grpc.ServerStreamingServer[WatchPolicyResponse]) error {
 	return status.Error(codes.Unimplemented, "method WatchPolicy not implemented")
+}
+func (UnimplementedPermissionServiceServer) SyncDecisions(grpc.BidiStreamingServer[SyncDecisionsRequest, SyncDecisionsResponse]) error {
+	return status.Error(codes.Unimplemented, "method SyncDecisions not implemented")
 }
 func (UnimplementedPermissionServiceServer) mustEmbedUnimplementedPermissionServiceServer() {}
 func (UnimplementedPermissionServiceServer) testEmbeddedByValue()                           {}
@@ -140,6 +161,13 @@ func _PermissionService_WatchPolicy_Handler(srv interface{}, stream grpc.ServerS
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type PermissionService_WatchPolicyServer = grpc.ServerStreamingServer[WatchPolicyResponse]
 
+func _PermissionService_SyncDecisions_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(PermissionServiceServer).SyncDecisions(&grpc.GenericServerStream[SyncDecisionsRequest, SyncDecisionsResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type PermissionService_SyncDecisionsServer = grpc.BidiStreamingServer[SyncDecisionsRequest, SyncDecisionsResponse]
+
 // PermissionService_ServiceDesc is the grpc.ServiceDesc for PermissionService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -157,6 +185,12 @@ var PermissionService_ServiceDesc = grpc.ServiceDesc{
 			StreamName:    "WatchPolicy",
 			Handler:       _PermissionService_WatchPolicy_Handler,
 			ServerStreams: true,
+		},
+		{
+			StreamName:    "SyncDecisions",
+			Handler:       _PermissionService_SyncDecisions_Handler,
+			ServerStreams: true,
+			ClientStreams: true,
 		},
 	},
 	Metadata: "vblog/permission/v1/permission.proto",

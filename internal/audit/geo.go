@@ -2,14 +2,85 @@ package audit
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/netip"
 	"path/filepath"
 	"sync"
 
 	maxminddb "github.com/oschwald/maxminddb-golang/v2"
 )
+
+type EventEnricher interface {
+	// Enrich must return an event even when its optional dependency fails.
+	Enrich(context.Context, Event) Event
+}
+
+type GeoEvidence struct {
+	Status          string `json:"status"`
+	Country         string `json:"country,omitempty"`
+	Region          string `json:"region,omitempty"`
+	City            string `json:"city,omitempty"`
+	ASN             uint   `json:"asn,omitempty"`
+	DatabaseVersion string `json:"database_version,omitempty"`
+	Reason          string `json:"reason,omitempty"`
+}
+
+// GeoEnricher adds optional evidence to Event.Payload. It never turns a Geo
+// lookup failure into an audit write failure.
+type GeoEnricher struct {
+	resolver *GeoResolver
+	log      *slog.Logger
+}
+
+func NewGeoEnricher(resolver *GeoResolver, log *slog.Logger) (*GeoEnricher, error) {
+	if resolver == nil || log == nil {
+		return nil, errors.New("geo resolver and logger are required")
+	}
+	return &GeoEnricher{resolver: resolver, log: log}, nil
+}
+
+func (e *GeoEnricher) Enrich(ctx context.Context, event Event) Event {
+	address, err := netip.ParseAddr(event.IP)
+	if err != nil {
+		return e.withEvidence(event, GeoEvidence{Status: "skipped", Reason: "invalid_ip"})
+	}
+	if address.IsPrivate() || address.IsLoopback() || address.IsLinkLocalUnicast() {
+		return e.withEvidence(event, GeoEvidence{Status: "skipped", Reason: "private_or_local_ip"})
+	}
+	location, found, err := e.resolver.Resolve(ctx, address)
+	if err != nil {
+		e.log.Warn("geo audit enrichment degraded", "request_id", event.RequestID, "event_id", event.EventID, "error", err)
+		return e.withEvidence(event, GeoEvidence{Status: "degraded", Reason: "lookup_failed"})
+	}
+	if !found {
+		return e.withEvidence(event, GeoEvidence{Status: "unknown", DatabaseVersion: location.DatabaseVersion, Reason: "not_found"})
+	}
+	return e.withEvidence(event, GeoEvidence{
+		Status: "resolved", Country: location.Country, Region: location.Region, City: location.City,
+		ASN: location.ASN, DatabaseVersion: location.DatabaseVersion,
+	})
+}
+
+func (e *GeoEnricher) withEvidence(event Event, evidence GeoEvidence) Event {
+	payload := make(map[string]any)
+	if len(event.Payload) > 0 {
+		if err := json.Unmarshal(event.Payload, &payload); err != nil {
+			e.log.Warn("skip geo evidence because audit payload is invalid", "request_id", event.RequestID, "event_id", event.EventID, "error", err)
+			return event
+		}
+	}
+	payload["geo_evidence"] = evidence
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		e.log.Warn("encode geo audit evidence failed", "request_id", event.RequestID, "event_id", event.EventID, "error", err)
+		return event
+	}
+	event.Payload = encoded
+	return event
+}
 
 type GeoLocation struct {
 	Country         string

@@ -7,6 +7,8 @@ option go_package = "vblog-stage1-book-api/gen/vblog/permission/v1;permissionv1"
 service PermissionService {
   rpc Decide(DecideRequest) returns (DecideResponse);
   rpc WatchPolicy(WatchPolicyRequest) returns (stream WatchPolicyResponse);
+  // SyncDecisions 演示双向流；每个请求都对应一个响应，客户端可持续发送和接收。
+  rpc SyncDecisions(stream SyncDecisionsRequest) returns (stream SyncDecisionsResponse);
 }
 
 message DecideRequest {
@@ -34,4 +36,12 @@ message WatchPolicyResponse {
   string policy_version = 1;
   repeated string changed_subjects = 2;
   int64 occurred_unix = 3;
+}
+
+message SyncDecisionsRequest {
+  DecideRequest decision = 1;
+}
+
+message SyncDecisionsResponse {
+  DecideResponse decision = 1;
 }

@@ -9,6 +9,8 @@ import (
 type LoginRequest struct {
 	Username string `json:"username" binding:"required,min=3,max=64"`
 	Password string `json:"password" binding:"required,min=6,max=72"`
+	// ClientIP is filled by the HTTP Handler after trusted-proxy processing; it is never accepted from JSON.
+	ClientIP string `json:"-"`
 }
 
 type RefreshRequest struct {

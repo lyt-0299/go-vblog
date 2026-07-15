@@ -1,0 +1,18 @@
+{
+  "app": {
+    "name": "vblog-cli-test",
+    "env": "test"
+  },
+  "http": {
+    "addr": ":18081"
+  },
+  "log": {
+    "level": "debug",
+    "format": "text"
+  },
+  "database": {
+    "driver": "mysql",
+    "dsn": "test:test@tcp(127.0.0.1:3306)/vblog_cli_test",
+    "auto_migrate": false
+  }
+}

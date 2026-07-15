@@ -5,6 +5,8 @@ import (
 	"io"
 	"log/slog"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -74,8 +76,8 @@ func TestServiceLoginRejectsDisabledUser(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected disabled user error")
 	}
-	if appErr, ok := apperror.From(err); !ok || appErr.HTTPStatus != 403 {
-		t.Fatalf("expected 403 app error, got %v", err)
+	if appErr, ok := apperror.From(err); !ok || appErr.HTTPStatus != 401 || appErr.Message != "invalid username or password" {
+		t.Fatalf("expected enumeration-safe 401 app error, got %v", err)
 	}
 }
 
@@ -147,6 +149,77 @@ func TestServiceRefreshRotatesRefreshToken(t *testing.T) {
 	}
 	if _, err := svc.Refresh(context.Background(), first.RefreshToken); err == nil {
 		t.Fatal("expected old refresh token to be revoked")
+	}
+	if _, err := svc.Validate(context.Background(), second.AccessToken); err == nil {
+		t.Fatal("expected reuse detection to revoke the whole refresh family")
+	}
+}
+
+func TestServiceConcurrentRefreshOnlyOneSucceeds(t *testing.T) {
+	svc, userRepo, _ := newTestAuthService()
+	addTestUser(t, userRepo, "admin", "admin123", user.UserStatusActive)
+	first, err := svc.Login(context.Background(), LoginRequest{Username: "admin", Password: "admin123"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := make(chan struct{})
+	var successes atomic.Int32
+	var failures atomic.Int32
+	var wait sync.WaitGroup
+	for range 2 {
+		wait.Add(1)
+		go func() {
+			defer wait.Done()
+			<-start
+			if _, err := svc.Refresh(context.Background(), first.RefreshToken); err != nil {
+				failures.Add(1)
+				return
+			}
+			successes.Add(1)
+		}()
+	}
+	close(start)
+	wait.Wait()
+	if successes.Load() != 1 || failures.Load() != 1 {
+		t.Fatalf("expected one success and one reuse failure, got success=%d failure=%d", successes.Load(), failures.Load())
+	}
+}
+
+func TestServiceLogoutRevokesOneSessionAndLogoutAllRevokesOthers(t *testing.T) {
+	svc, userRepo, tokenRepo := newTestAuthService()
+	item := addTestUser(t, userRepo, "admin", "admin123", user.UserStatusActive)
+	first, _ := svc.Login(context.Background(), LoginRequest{Username: "admin", Password: "admin123"})
+	second, _ := svc.Login(context.Background(), LoginRequest{Username: "admin", Password: "admin123"})
+	if err := svc.Logout(context.Background(), first.AccessToken); err != nil {
+		t.Fatal(err)
+	}
+	firstRefresh, _ := tokenRepo.GetByHash(context.Background(), hashToken(first.RefreshToken))
+	secondAccess, _ := tokenRepo.GetByHash(context.Background(), hashToken(second.AccessToken))
+	if !firstRefresh.IsRevoked() || secondAccess.IsRevoked() {
+		t.Fatalf("single-device logout crossed session boundary: first=%v second=%v", firstRefresh.IsRevoked(), secondAccess.IsRevoked())
+	}
+	if err := svc.LogoutAll(context.Background(), item.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Validate(context.Background(), second.AccessToken); err == nil {
+		t.Fatal("expected all-device logout to invalidate the remaining access token")
+	}
+}
+
+func TestDisabledUserOldSessionFailsClosed(t *testing.T) {
+	svc, userRepo, _ := newTestAuthService()
+	item := addTestUser(t, userRepo, "admin", "admin123", user.UserStatusActive)
+	issued, err := svc.Login(context.Background(), LoginRequest{Username: "admin", Password: "admin123"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	item.Status = user.UserStatusDisabled
+	userRepo.items[item.ID] = item
+	if err := svc.LogoutAll(context.Background(), item.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Validate(context.Background(), issued.AccessToken); err == nil {
+		t.Fatal("expected disabled user session to be invalid")
 	}
 }
 
@@ -262,6 +335,7 @@ func (r *fakeUserRepository) ExistsUsername(ctx context.Context, username string
 }
 
 type fakeTokenRepository struct {
+	mu     sync.Mutex
 	nextID uint
 	items  map[string]Token
 }
@@ -274,6 +348,12 @@ func newFakeTokenRepository() *fakeTokenRepository {
 }
 
 func (r *fakeTokenRepository) Create(ctx context.Context, item Token) (Token, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.createLocked(item)
+}
+
+func (r *fakeTokenRepository) createLocked(item Token) (Token, error) {
 	if _, exists := r.items[item.TokenHash]; exists {
 		return Token{}, ErrTokenConflict
 	}
@@ -286,6 +366,8 @@ func (r *fakeTokenRepository) Create(ctx context.Context, item Token) (Token, er
 }
 
 func (r *fakeTokenRepository) GetByHash(ctx context.Context, tokenHash string) (Token, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	item, ok := r.items[tokenHash]
 	if !ok {
 		return Token{}, ErrTokenNotFound
@@ -294,6 +376,8 @@ func (r *fakeTokenRepository) GetByHash(ctx context.Context, tokenHash string) (
 }
 
 func (r *fakeTokenRepository) RevokeByHash(ctx context.Context, tokenHash string, revokedAt time.Time) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	item, ok := r.items[tokenHash]
 	if !ok || item.RevokedAt != nil {
 		return ErrTokenNotFound
@@ -304,7 +388,66 @@ func (r *fakeTokenRepository) RevokeByHash(ctx context.Context, tokenHash string
 	return nil
 }
 
+func (r *fakeTokenRepository) RotateRefresh(_ context.Context, currentHash string, revokedAt time.Time, access Token, refresh Token) (Token, Token, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	current, ok := r.items[currentHash]
+	if !ok || current.Type != TokenTypeRefresh || current.RevokedAt != nil {
+		return Token{}, Token{}, ErrRefreshReused
+	}
+	current.RevokedAt = &revokedAt
+	r.items[currentHash] = current
+	createdAccess, err := r.createLocked(access)
+	if err != nil {
+		return Token{}, Token{}, err
+	}
+	createdRefresh, err := r.createLocked(refresh)
+	if err != nil {
+		delete(r.items, access.TokenHash)
+		return Token{}, Token{}, err
+	}
+	return createdAccess, createdRefresh, nil
+}
+
+func (r *fakeTokenRepository) RevokeFamily(_ context.Context, familyID string, revokedAt time.Time) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for hash, item := range r.items {
+		if item.FamilyID == familyID && item.RevokedAt == nil {
+			item.RevokedAt = &revokedAt
+			r.items[hash] = item
+		}
+	}
+	return nil
+}
+
+func (r *fakeTokenRepository) RevokeSession(_ context.Context, sessionID string, revokedAt time.Time) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for hash, item := range r.items {
+		if item.SessionID == sessionID && item.RevokedAt == nil {
+			item.RevokedAt = &revokedAt
+			r.items[hash] = item
+		}
+	}
+	return nil
+}
+
+func (r *fakeTokenRepository) RevokeUserSessions(_ context.Context, userID uint, revokedAt time.Time) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for hash, item := range r.items {
+		if item.UserID == userID && item.RevokedAt == nil {
+			item.RevokedAt = &revokedAt
+			r.items[hash] = item
+		}
+	}
+	return nil
+}
+
 func (r *fakeTokenRepository) countByType(tokenType string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	total := 0
 	for _, item := range r.items {
 		if item.Type == tokenType {

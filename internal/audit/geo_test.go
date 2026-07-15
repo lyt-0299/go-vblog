@@ -3,10 +3,14 @@ package audit
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/netip"
+	"os"
+	"strings"
 	"testing"
 )
 
@@ -56,7 +60,7 @@ func TestGeoResolverHonorsCanceledContext(t *testing.T) {
 
 func TestGeoEnricherAddsVersionedEvidence(t *testing.T) {
 	resolver, _ := NewGeoResolver(&fakeGeoDatabase{found: true, location: GeoLocation{
-		Country: "CN", Region: "SH", ASN: 64512, DatabaseVersion: "GeoLite2-City:7",
+		Country: "CN", Region: "SH", ASN: 64512, DatabaseVersion: "GeoLite2-City:7", DataSource: "test-mmdb",
 	}})
 	enricher, _ := NewGeoEnricher(resolver, slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)))
 	event := enricher.Enrich(context.Background(), Event{IP: "203.0.113.9", Payload: []byte(`{"action":"login"}`)})
@@ -68,6 +72,40 @@ func TestGeoEnricherAddsVersionedEvidence(t *testing.T) {
 	}
 	if payload.Geo.Status != "resolved" || payload.Geo.DatabaseVersion != "GeoLite2-City:7" {
 		t.Fatalf("evidence=%+v", payload.Geo)
+	}
+}
+
+func TestGeoResolverReloadVerifiedKeepsOldReaderOnChecksumOrFileFailure(t *testing.T) {
+	oldDB := &fakeGeoDatabase{found: true, location: GeoLocation{Country: "CN", DatabaseVersion: "old", DataSource: "old-mmdb"}}
+	resolver, _ := NewGeoResolver(oldDB)
+	path := t.TempDir() + "/GeoLite2-City.mmdb"
+	data := []byte("corrupt mmdb payload")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := resolver.ReloadVerified(path, strings.Repeat("0", 64)); err == nil {
+		t.Fatal("expected checksum mismatch")
+	}
+	if oldDB.closed {
+		t.Fatal("checksum failure closed the healthy reader")
+	}
+	sum := sha256.Sum256(data)
+	if err := resolver.ReloadVerified(path, hex.EncodeToString(sum[:])); err == nil {
+		t.Fatal("expected corrupt MMDB open failure")
+	}
+	location, found, err := resolver.Resolve(context.Background(), netip.MustParseAddr("203.0.113.9"))
+	if err != nil || !found || location.DatabaseVersion != "old" || oldDB.closed {
+		t.Fatalf("old reader was not retained: location=%+v found=%v closed=%v err=%v", location, found, oldDB.closed, err)
+	}
+}
+
+func TestVerifyFileSHA256RejectsMissingAndMalformedChecksums(t *testing.T) {
+	path := t.TempDir() + "/db.mmdb"
+	if err := verifyFileSHA256(path, strings.Repeat("0", 64)); err == nil || !strings.Contains(err.Error(), "read MMDB") {
+		t.Fatalf("expected missing file diagnostic, got %v", err)
+	}
+	if err := verifyFileSHA256(path, "not-a-checksum"); err == nil {
+		t.Fatal("expected malformed checksum error")
 	}
 }
 

@@ -36,6 +36,10 @@ type mongoSnapshotFinder interface {
 	Find(context.Context, any, ...options.Lister[options.FindOptions]) (mongoSnapshotCursor, error)
 }
 
+type mongoSnapshotPinger interface {
+	Ping(context.Context, *readpref.ReadPref) error
+}
+
 type mongoCollectionAdapter struct{ collection *mongo.Collection }
 
 func (a mongoCollectionAdapter) UpdateOne(ctx context.Context, filter, update any, opts ...options.Lister[options.UpdateOneOptions]) (*mongo.UpdateResult, error) {
@@ -49,6 +53,33 @@ func (a mongoCollectionAdapter) Find(ctx context.Context, filter any, opts ...op
 type MongoSnapshotStore struct {
 	collection mongoSnapshotCollection
 	finder     mongoSnapshotFinder
+	pinger     mongoSnapshotPinger
+}
+
+var ErrMongoSnapshotConflict = errors.New("mongo snapshot conflict")
+
+type MongoSnapshotConfig struct {
+	URI                    string
+	Database               string
+	Collection             string
+	AppName                string
+	ServerSelectionTimeout time.Duration
+	ConnectTimeout         time.Duration
+	PingTimeout            time.Duration
+	IndexTimeout           time.Duration
+}
+
+func DefaultMongoSnapshotConfig() MongoSnapshotConfig {
+	return MongoSnapshotConfig{
+		AppName: "vblog-cmdb-snapshot", ServerSelectionTimeout: 3 * time.Second,
+		ConnectTimeout: 3 * time.Second, PingTimeout: 2 * time.Second, IndexTimeout: 5 * time.Second,
+	}
+}
+
+type SnapshotScanOptions struct {
+	AfterAssetKey string
+	Limit         int64
+	Projection    bson.D
 }
 
 func NewMongoSnapshotStore(collection mongoSnapshotCollection) *MongoSnapshotStore {
@@ -61,36 +92,87 @@ func newMongoSnapshotStore(collection mongoSnapshotCollection, finder mongoSnaps
 
 // OpenMongoSnapshotStore owns the long-lived client. Call the returned close function during graceful shutdown.
 func OpenMongoSnapshotStore(ctx context.Context, uri, database, collection string) (*MongoSnapshotStore, func(context.Context) error, error) {
-	if strings.TrimSpace(uri) == "" || strings.TrimSpace(database) == "" || strings.TrimSpace(collection) == "" {
-		return nil, nil, errors.New("mongo uri, database and collection are required")
+	config := DefaultMongoSnapshotConfig()
+	config.URI, config.Database, config.Collection = uri, database, collection
+	return OpenMongoSnapshotStoreWithConfig(ctx, config)
+}
+
+func OpenMongoSnapshotStoreWithConfig(ctx context.Context, config MongoSnapshotConfig) (*MongoSnapshotStore, func(context.Context) error, error) {
+	if err := validateMongoSnapshotConfig(config); err != nil {
+		return nil, nil, err
 	}
-	client, err := mongo.Connect(options.Client().ApplyURI(uri))
+	clientOptions := options.Client().ApplyURI(config.URI).
+		SetAppName(config.AppName).
+		SetServerSelectionTimeout(config.ServerSelectionTimeout).
+		SetConnectTimeout(config.ConnectTimeout)
+	client, err := mongo.Connect(clientOptions)
 	if err != nil {
 		return nil, nil, fmt.Errorf("connect mongo: %w", err)
 	}
-	if err := client.Ping(ctx, readpref.Primary()); err != nil {
+	pingCtx, cancelPing := context.WithTimeout(ctx, config.PingTimeout)
+	defer cancelPing()
+	if err := client.Ping(pingCtx, readpref.Primary()); err != nil {
 		_ = client.Disconnect(context.Background())
 		return nil, nil, fmt.Errorf("ping mongo: %w", err)
 	}
-	coll := client.Database(database).Collection(collection)
-	if _, err := coll.Indexes().CreateMany(ctx, mongoSnapshotIndexes()); err != nil {
+	coll := client.Database(config.Database).Collection(config.Collection)
+	indexCtx, cancelIndex := context.WithTimeout(ctx, config.IndexTimeout)
+	defer cancelIndex()
+	if _, err := coll.Indexes().CreateMany(indexCtx, mongoSnapshotIndexes()); err != nil {
 		_ = client.Disconnect(context.Background())
 		return nil, nil, fmt.Errorf("create mongo snapshot indexes: %w", err)
 	}
 	adapter := mongoCollectionAdapter{collection: coll}
-	return newMongoSnapshotStore(adapter, adapter), client.Disconnect, nil
+	store := newMongoSnapshotStore(adapter, adapter)
+	store.pinger = client
+	return store, client.Disconnect, nil
+}
+
+func validateMongoSnapshotConfig(config MongoSnapshotConfig) error {
+	if strings.TrimSpace(config.URI) == "" || strings.TrimSpace(config.Database) == "" || strings.TrimSpace(config.Collection) == "" {
+		return errors.New("mongo uri, database and collection are required")
+	}
+	if strings.TrimSpace(config.AppName) == "" {
+		return errors.New("mongo app name is required for diagnostics")
+	}
+	if config.ServerSelectionTimeout <= 0 || config.ConnectTimeout <= 0 || config.PingTimeout <= 0 || config.IndexTimeout <= 0 {
+		return errors.New("mongo server selection, connect, ping and index timeouts must be positive")
+	}
+	return nil
 }
 
 // Scan streams snapshots instead of loading the whole cursor into memory.
 // The store owns cursor.Close; the caller owns ctx and the per-item callback.
 func (s *MongoSnapshotStore) Scan(ctx context.Context, filter any, handle func(AssetSnapshot) error) (err error) {
+	_, _, err = s.ScanPage(ctx, filter, SnapshotScanOptions{Limit: 500}, handle)
+	return err
+}
+
+// ScanPage reads one bounded, stable page. The returned last key becomes the
+// next checkpoint only after every item in this page was handled successfully.
+func (s *MongoSnapshotStore) ScanPage(ctx context.Context, filter any, scan SnapshotScanOptions, handle func(AssetSnapshot) error) (lastKey string, count int, err error) {
 	if s == nil || s.finder == nil || handle == nil {
-		return errors.New("mongo snapshot finder and handle callback are required")
+		return "", 0, errors.New("mongo snapshot finder and handle callback are required")
+	}
+	if scan.Limit <= 0 || scan.Limit > 1000 {
+		return "", 0, errors.New("mongo snapshot page limit must be between 1 and 1000")
+	}
+	if filter == nil {
+		filter = bson.D{}
+	}
+	if strings.TrimSpace(scan.AfterAssetKey) != "" {
+		filter = bson.D{{Key: "$and", Value: bson.A{filter, bson.D{{Key: "asset_key", Value: bson.D{{Key: "$gt", Value: scan.AfterAssetKey}}}}}}}
+	}
+	if len(scan.Projection) == 0 {
+		scan.Projection = bson.D{{Key: "asset_key", Value: 1}, {Key: "source", Value: 1}, {Key: "payload", Value: 1}, {Key: "observed_at", Value: 1}, {Key: "expires_at", Value: 1}}
 	}
 	// Stable asset_key order makes LastKey a valid restart checkpoint.
-	cursor, err := s.finder.Find(ctx, filter, options.Find().SetSort(bson.D{{Key: "asset_key", Value: 1}}))
+	cursor, err := s.finder.Find(ctx, filter, options.Find().
+		SetSort(bson.D{{Key: "asset_key", Value: 1}}).
+		SetLimit(scan.Limit).
+		SetProjection(scan.Projection))
 	if err != nil {
-		return fmt.Errorf("find asset snapshots: %w", err)
+		return "", 0, fmt.Errorf("find asset snapshots: %w", err)
 	}
 	defer func() {
 		if closeErr := cursor.Close(context.Background()); closeErr != nil {
@@ -101,17 +183,29 @@ func (s *MongoSnapshotStore) Scan(ctx context.Context, filter any, handle func(A
 	for cursor.Next(ctx) {
 		var snapshot AssetSnapshot
 		if err := cursor.Decode(&snapshot); err != nil {
-			return fmt.Errorf("decode asset snapshot: %w", err)
+			return "", count, fmt.Errorf("decode asset snapshot: %w", err)
 		}
 		if err := handle(snapshot); err != nil {
-			return fmt.Errorf("handle asset snapshot %s/%s: %w", snapshot.Source, snapshot.AssetKey, err)
+			return "", count, fmt.Errorf("handle asset snapshot %s/%s: %w", snapshot.Source, snapshot.AssetKey, err)
 		}
+		lastKey = snapshot.AssetKey
+		count++
 	}
 	if err := cursor.Err(); err != nil {
-		return fmt.Errorf("iterate asset snapshots: %w", err)
+		return "", count, fmt.Errorf("iterate asset snapshots after %q: %w", lastKey, err)
 	}
 	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("scan asset snapshots: %w", err)
+		return "", count, fmt.Errorf("scan asset snapshots: %w", err)
+	}
+	return lastKey, count, nil
+}
+
+func (s *MongoSnapshotStore) Ready(ctx context.Context) error {
+	if s == nil || s.pinger == nil {
+		return errors.New("mongo snapshot readiness is not configured")
+	}
+	if err := s.pinger.Ping(ctx, readpref.Primary()); err != nil {
+		return fmt.Errorf("mongo snapshot readiness: %w", err)
 	}
 	return nil
 }
@@ -143,6 +237,9 @@ func (s *MongoSnapshotStore) Upsert(ctx context.Context, snapshot AssetSnapshot)
 	update := bson.D{{Key: "$set", Value: snapshot}}
 	_, err := s.collection.UpdateOne(ctx, filter, update, options.UpdateOne().SetUpsert(true))
 	if err != nil {
+		if mongo.IsDuplicateKeyError(err) {
+			return fmt.Errorf("%w: %s/%s", ErrMongoSnapshotConflict, snapshot.Source, snapshot.AssetKey)
+		}
 		return fmt.Errorf("upsert asset snapshot: %w", err)
 	}
 	return nil

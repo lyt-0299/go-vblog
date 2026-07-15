@@ -18,6 +18,9 @@ type Token struct {
 	TokenHash    string         `gorm:"size:64;not null;uniqueIndex" json:"-"`
 	TokenPreview string         `gorm:"size:16;not null" json:"token_preview"`
 	Type         string         `gorm:"size:32;not null;index" json:"type"`
+	SessionID    string         `gorm:"size:64;not null;index" json:"session_id"`
+	FamilyID     string         `gorm:"size:64;not null;index" json:"-"`
+	ParentHash   string         `gorm:"size:64;index" json:"-"`
 	IssuedAt     time.Time      `gorm:"not null" json:"issued_at"`
 	ExpiresAt    time.Time      `gorm:"not null;index" json:"expires_at"`
 	RevokedAt    *time.Time     `gorm:"index" json:"revoked_at,omitempty"`

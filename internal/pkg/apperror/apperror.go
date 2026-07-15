@@ -47,6 +47,10 @@ func Internal(message string) *Error {
 	return New(http.StatusInternalServerError, 50000, message)
 }
 
+func ServiceUnavailable(message string) *Error {
+	return New(http.StatusServiceUnavailable, 50300, message)
+}
+
 func From(err error) (*Error, bool) {
 	var appErr *Error
 	if errors.As(err, &appErr) {

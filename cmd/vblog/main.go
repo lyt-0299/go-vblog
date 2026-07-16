@@ -8,7 +8,7 @@ import (
 )
 
 var (
-	// 三个值由 go build -ldflags 注入；本地 go run 时保留可识别的默认值。
+	// 三个值在正式构建时注入；本地 go run 时保留可识别的默认值。
 	version   = "dev"
 	commit    = "unknown"
 	buildTime = "unknown"

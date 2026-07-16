@@ -17,7 +17,8 @@ FROM alpine:3.22
 RUN addgroup -S vblog && adduser -S -G vblog vblog
 WORKDIR /app
 COPY --from=builder /out/vblog /usr/local/bin/vblog
-COPY configs/config.json /app/configs/config.json
+# 镜像只携带不含真实凭据的容器配置模板；DSN 在运行时由环境变量注入。
+COPY configs/config.container.json /app/configs/config.json
 
 USER vblog
 EXPOSE 8081

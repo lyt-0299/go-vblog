@@ -22,6 +22,7 @@ func TestRouteRegistrarsPreservesConfiguredOrder(t *testing.T) {
 	}
 
 	application := &App{container: container}
+	// handlers 的类型是 []RouteRegistrar；传入顺序是 second、first，返回顺序必须完全一致。
 	handlers, err := application.routeRegistrars("second", "first")
 	if err != nil {
 		t.Fatal(err)
@@ -32,6 +33,7 @@ func TestRouteRegistrarsPreservesConfiguredOrder(t *testing.T) {
 }
 
 func TestRouteRegistrarsRejectsWrongControllerType(t *testing.T) {
+	// 故意注册 int，验证 IoC 中“能取到对象”不等于“对象实现了 RouteRegistrar”。
 	container := ioc.New()
 	if err := container.Register(ioc.NamespaceController, "invalid", 42); err != nil {
 		t.Fatal(err)
@@ -51,6 +53,7 @@ func TestCloseDestroysResourcesOnce(t *testing.T) {
 	}
 
 	application := &App{container: container}
+	// 连续 Close 模拟命令退出路径被重复触发；sync.Once 应保证资源只销毁一次。
 	if err := application.Close(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -73,6 +76,7 @@ type testResource struct {
 }
 
 func (r *testResource) Destroy(context.Context) error {
+	// destroyCalls 的类型是 int，只在当前同步测试中写；若并发调用则必须增加同步保护。
 	r.destroyCalls++
 	return nil
 }

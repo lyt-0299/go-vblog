@@ -2,5 +2,6 @@
 .gitignore
 frontend
 data
+configs/config.json
 *.log
 coverage.out
